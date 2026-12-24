@@ -1,0 +1,133 @@
+# MOLING
+
+MOLING 是一个本地优先的 Android AI 自动化助手。它通过用户主动授权的无障碍服务与 Shizuku / ADB 能力，让大模型在手机上调用工具、执行多步骤任务。
+
+[官网](https://moapp390.surge.sh/) · [下载 APK](https://github.com/liu6008/MOLING/releases/latest) · [免责声明](DISCLAIMER.md) · [许可证](LICENSE)
+
+> **重要提示**：本项目会申请无障碍、屏幕读取、通知读取、联系人、短信、通话记录、日历、定位、相机、麦克风、存储、安装应用等敏感权限，并可执行点击、输入、shell 命令和自动化操作。使用前请完整阅读 [DISCLAIMER.md](DISCLAIMER.md)，并仅在你自己拥有或已获明确授权的设备上使用。
+
+## 功能特性
+
+- **多模型接入**：支持任何 OpenAI 兼容接口，适合接入 DeepSeek、OpenAI、通义千问、智谱、本地 Ollama / vLLM 或自建中转服务。
+- **AI 工具调用**：围绕系统操作、网络访问、文件处理、OCR、TTS、搜索等能力提供 160 个左右的工具（实际数量随插件加载情况变化）。
+- **界面自动化**：通过无障碍服务实现读屏、点击、滑动、输入等操作；通过 Shizuku / ADB 执行更高级的系统命令。
+- **智能体与群聊**：支持多智能体运行、子代理、群聊协作、定时任务与后台执行。
+- **API 技能管理中心**：可独立配置搜索、网页抓取、OCR、TTS 等技能及其服务商与密钥。
+- **MCP 与 JS 插件**：支持连接本地 MCP 服务，以及加载带授权声明的 JavaScript 插件。
+- **本地记忆与提示词**：支持长期记忆、提示词模板、对话历史与配置导出。
+- **悬浮窗与状态栏**：展示工具执行状态、回合轮数、耗时、上下文占用等信息。
+
+## 当前版本
+
+- 版本：`3.96`
+- versionCode：`179`
+- 包名：`com.autopilot.app.mod`
+- 最低系统：Android 11（API 30）
+- 目标系统：Android 13（API 33）
+- 支持架构：`armeabi-v7a`、`arm64-v8a`、`x86`、`x86_64`
+
+## 安装
+
+1. 从 [Releases](https://github.com/liu6008/MOLING/releases/latest) 下载最新的 `MOLING-v3.96.apk`。
+2. 核对 `SHA256SUMS.txt` 中的 SHA-256。
+3. 在 Android 设备上允许“安装未知应用”后安装。
+4. 首次启动阅读应用内免责声明与隐私说明，按需授予权限并配置自己的模型 API。
+
+> 官方发布版使用固定签名证书。签名校验失败时，应用会提示“该签名不对，请支持正版”并退出。请勿安装来源不明的改包版本。
+
+## 从源码构建
+
+环境要求：
+
+- JDK 17
+- Android SDK Platform 33 与 Build-Tools 33.0.1
+- Gradle 8.2（仓库已包含 Gradle Wrapper）
+
+步骤：
+
+```bash
+git clone https://github.com/liu6008/MOLING.git
+cd MOLING
+
+# 可选：创建不提交的 local.properties，写入本机 Android SDK 路径
+# sdk.dir=/path/to/Android/sdk
+
+./gradlew assembleRelease
+```
+
+产物位置：
+
+```text
+app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+该产物默认未签名。自行签名示例：
+
+```bash
+zipalign -f -p 4 app-release-unsigned.apk aligned.apk
+apksigner sign --ks your-release.keystore --ks-key-alias your-alias \
+  --ks-pass pass:YOUR_PASSWORD --key-pass pass:YOUR_PASSWORD \
+  --min-sdk-version 30 --out MOLING-local.apk aligned.apk
+```
+
+### 签名校验说明
+
+源码包含 `SignatureGuard`，用于确认 release 包由官方证书签名。官方签名证书的 SHA-256 为：
+
+```text
+029dfa9c0ae4eee698618ea86fe64a00bd9ad0cefd7600a590844ec50ec71ca6
+```
+
+如果你使用自己的密钥构建 release APK，应用会拒绝启动。这属于预期行为；本地开发可修改 `app/src/main/java/com/autopilot/app/util/SignatureGuard.kt` 中的 `EXPECTED_SHA256`，或使用 debug 构建进行调试。请勿将修改签名后的构建冒充官方版发布。
+
+## 目录结构
+
+```text
+.
+├── app/
+│   ├── build.gradle
+│   ├── proguard-rules.pro
+│   └── src/main/
+│       ├── AndroidManifest.xml
+│       ├── assets/
+│       ├── java/com/autopilot/app/
+│       └── res/
+├── gradle/wrapper/
+├── build.gradle
+├── gradle.properties
+├── gradlew
+├── gradlew.bat
+├── settings.gradle
+├── DISCLAIMER.md
+├── THIRD_PARTY_NOTICES.md
+└── LICENSE
+```
+
+## 权限与安全
+
+MOLING 是自动化工具，不是普通聊天应用。使用前请理解：
+
+- 无障碍服务可以读取屏幕并模拟操作。
+- Shizuku / ADB 可以执行 shell 命令和系统级操作。
+- 通知读取、联系人、短信、通话记录、日历、定位、相机、麦克风等权限可能接触敏感信息。
+- 模型工具调用可能读取你的文件、截图、屏幕内容或设备信息并发送给你配置的模型服务。
+
+请只在个人设备或已授权的测试设备上开启这些能力，并定期检查已启用工具与日志。
+
+## 隐私与第三方服务
+
+- 应用不设账号系统，不内置官方模型 API 密钥；模型地址与密钥由使用者自行配置。
+- API 密钥通过 Android Keystore 生成密钥并使用 AES 加密后保存在本机。
+- 为完成对话和工具调用，你主动提交的文本、截图、文件内容或系统信息会被发送到你配置的模型服务或其工具服务商。
+- 应用会访问官网更新清单以检查新版本；该请求不包含模型密钥或对话内容。
+- 第三方服务的数据处理遵循其各自隐私政策。
+
+## 反馈与贡献
+
+- 问题反馈：请使用 GitHub Issues，并附上设备型号、Android 版本、复现步骤与相关日志。
+- 提交日志或截图前请先删除个人信息、账号、密钥和设备唯一标识。
+- 请勿在 Issue、PR、截图或日志中提交真实 API Key、签名密钥、密码或他人隐私。
+
+## 许可证
+
+本项目采用 [GNU General Public License v3.0](LICENSE)。第三方依赖及其许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

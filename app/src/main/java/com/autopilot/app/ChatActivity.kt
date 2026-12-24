@@ -1,0 +1,1962 @@
+package com.autopilot.app
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Toast
+import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AlertDialog
+import androidx.drawerlayout.widget.DrawerLayout
+import androidx.lifecycle.lifecycleScope
+import com.autopilot.app.ai.AgentLoop
+import com.autopilot.app.ai.LlmClient
+import com.autopilot.app.core.ScheduleManager
+import com.autopilot.app.data.ChatStore
+import com.autopilot.app.data.ModelConfig
+import com.autopilot.app.data.Store
+import com.autopilot.app.ui.ScheduleActivity
+import com.autopilot.app.ui.ScheduleAiDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+private typealias ChatMsg = ChatStore.Msg
+private typealias Conversation = ChatStore.Conversation
+
+class ChatActivity : AppCompatActivity() {
+
+    companion object {
+        private const val MAX_PENDING_IMAGES = 9
+
+        private const val MAX_PENDING_FILES = 5
+        private const val MAX_FILE_CHARS = 60_000
+        private const val MAX_FILE_BYTES = 4_000_000
+        private const val MAX_FILES_TOTAL_CHARS = 150_000
+    }
+
+    private lateinit var msgContainer: LinearLayout
+    private lateinit var drawer: DrawerLayout
+    private var statusBar: LinearLayout? = null
+    private var statChip: TextView? = null
+    private var chipSeenActive = false
+
+    private val hiddenToolLines = HashMap<String, TextView>()
+
+    private var compressStatusText: TextView? = null
+    private var firstResume = true
+    private var scheduleBadge: TextView? = null
+
+    private var chatModeSw: android.widget.Switch? = null
+    private var chatModeSub: TextView? = null
+
+    private var floatSw: android.widget.Switch? = null
+    private var floatSub: TextView? = null
+    private var floatSwBusy = false
+    private lateinit var input: EditText
+    private lateinit var modelLabel: TextView
+    private lateinit var titleLabel: TextView
+    private lateinit var btnPause: TextView
+    private var currentModel: ModelConfig? = null
+    private var conversation: Conversation? = null
+    private var sending = false
+    private var deepThinkingEnabled = false
+    private var webSearchEnabled = false
+    private var thinkingAnimRunnable: Runnable? = null
+    private var thinkingView: View? = null
+
+    private var compressing = false
+    private var currentAiBubble: TextView? = null
+    private var currentReasoningBubble: TextView? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val chatDir: File get() = File(filesDir, "chat")
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        if (!com.autopilot.app.util.SignatureGuard.isTrusted(this)) {
+            try { startActivity(Intent(this, SignatureMismatchActivity::class.java)) } catch (_: Throwable) {}
+            finish()
+            return
+        }
+
+        if (!com.autopilot.app.core.Disclaimer.isAccepted(this)) {
+            startActivity(Intent(this, com.autopilot.app.ui.DisclaimerActivity::class.java))
+            finish()
+            return
+        }
+        chatDir.mkdirs()
+
+        getSharedPreferences("autopilot_store", MODE_PRIVATE).apply {
+            deepThinkingEnabled = getBoolean("chat_deep", false)
+            webSearchEnabled = getBoolean("chat_web", false)
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFFFFFFFF.toInt())
+        }
+        root.addView(buildHeader())
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(16), dp(6), dp(16), dp(2))
+        }
+        bar.addView(TextView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
+            textSize = 11f
+            setTextColor(0xFF8A8F9C.toInt())
+            visibility = View.GONE
+            maxLines = 1
+        }.also { compressStatusText = it })
+        statusBar = bar
+        root.addView(bar)
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        msgContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        scroll.addView(msgContainer)
+        root.addView(scroll)
+        root.addView(buildInputBar())
+
+        drawer = DrawerLayout(this)
+        drawer.addView(root, DrawerLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val nav = buildNavDrawer()
+        val navWidth = (resources.displayMetrics.widthPixels * 0.84f).toInt()
+        drawer.addView(nav, DrawerLayout.LayoutParams(navWidth, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START))
+        setContentView(drawer)
+
+        drawer.addDrawerListener(object : DrawerLayout.DrawerListener {
+            override fun onDrawerSlide(drawerView: View, slideOffset: Float) {}
+            override fun onDrawerOpened(drawerView: View) { syncChatModeSwitch(); syncFloatSwitch() }
+            override fun onDrawerClosed(drawerView: View) {}
+            override fun onDrawerStateChanged(newState: Int) {}
+        })
+
+        requestRuntimePermissions()
+
+        val openId = intent.getStringExtra("session_id")
+        Log.d("Nav", "[CHAT_START] sessionId=${openId ?: "new"}")
+        if (!openId.isNullOrBlank()) {
+            val conv = ChatStore.load(this, openId)
+            if (conv != null) {
+                ChatStore.setActive(this, openId)
+                conversation = conv
+                renderMessages()
+                updateHeader()
+            } else {
+                toast("会话不存在，已新开一个")
+                loadOrNewConversation()
+            }
+        } else {
+            loadOrNewConversation()
+        }
+        pickModelIfNeeded()
+
+        intent.getStringExtra("run_task")?.let { taskId ->
+            val task = com.autopilot.app.data.Store.getTask(taskId)
+            if (task == null) {
+                toast("任务不存在，可能已被删除")
+            } else if (task.steps.isEmpty()) {
+                toast("该任务没有步骤")
+            } else {
+                android.os.Handler(mainLooper).postDelayed({
+                    com.autopilot.app.engine.TaskEngine.onTaskEnd = { ok, msg ->
+                        runOnUiThread { toast(if (ok) "任务完成" else "任务失败: ${msg.take(50)}") }
+                        com.autopilot.app.engine.TaskEngine.onTaskEnd = null
+                    }
+                    com.autopilot.app.engine.TaskEngine.run(lifecycleScope, task)
+                }, 500)
+            }
+        }
+
+        val prefs = getSharedPreferences("autopilot_store", MODE_PRIVATE)
+        val pendingMsg = prefs.getString("pending_ai_message", null)
+        if (!pendingMsg.isNullOrEmpty()) {
+            prefs.edit().remove("pending_ai_message").apply()
+            android.os.Handler(mainLooper).postDelayed({
+                input.setText(pendingMsg)
+                send()
+            }, 800)
+        }
+
+        if (savedInstanceState == null) {
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    com.autopilot.app.ui.UpdateDialog.checkSilently(this)
+                }
+            }, 500)
+        }
+
+    }
+
+    private fun requestRuntimePermissions() {
+        val perms = mutableListOf(
+            android.Manifest.permission.READ_EXTERNAL_STORAGE,
+            android.Manifest.permission.CAMERA,
+            android.Manifest.permission.RECORD_AUDIO,
+            android.Manifest.permission.ACCESS_FINE_LOCATION,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        if (android.os.Build.VERSION.SDK_INT >= 33) perms.add(android.Manifest.permission.POST_NOTIFICATIONS)
+        val need = perms.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (need.isNotEmpty()) {
+            requestPermissions(need.toTypedArray(), 20002)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+
+        if (this::drawer.isInitialized && drawer.isDrawerOpen(Gravity.START)) {
+            drawer.closeDrawer(Gravity.START); return
+        }
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val isDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+        compressStatusText?.setTextColor(if (isDark) 0xFFB4B7C0.toInt() else 0xFF6B7280.toInt())
+        refreshScheduleBadge()
+        syncChatModeSwitch()
+        syncFloatSwitch()
+
+        com.autopilot.app.ui.FloatingService.start(this)
+
+        if (firstResume) { firstResume = false }
+        else if (!AgentLoop.isRunning && !sending) {
+            val active = ChatStore.loadActive(this)
+            val cur = conversation
+            if (cur == null || active.id != cur.id || active.messages.size != cur.messages.size) {
+                conversation = active
+                renderMessages()
+                updateHeader()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        stopThinkingAnim()
+        mainHandler.removeCallbacksAndMessages(null)
+
+    }
+
+    private fun buildHeader(): View {
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFFFFFFFF.toInt())
+        }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(10), dp(8), dp(10))
+        }
+
+        bar.addView(textButton("☰", 22, bold = true, color = 0xFF1A1C25.toInt()) {
+            drawer.openDrawer(Gravity.START)
+        })
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(dp(4), 0, 0, 0)
+        }
+        titleLabel = TextView(this).apply {
+            text = "MOLING"
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF1A1C25.toInt())
+        }
+        modelLabel = TextView(this).apply {
+            text = "选择模型 ›"
+            textSize = 11f
+            setTextColor(0xFF4D6BFE.toInt())
+        }
+        col.addView(titleLabel)
+        col.addView(modelLabel)
+        col.setOnClickListener { showModelPicker() }
+        bar.addView(col)
+
+        btnPause = TextView(this).apply {
+            text = "⏸"
+            textSize = 18f
+            setTextColor(0xFF8A8F9C.toInt())
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setOnClickListener { togglePause() }
+        }
+        bar.addView(btnPause)
+
+        bar.addView(textButton("✎", 20, bold = true, color = 0xFF1A1C25.toInt()) { newConversation() })
+        wrapper.addView(bar)
+
+        wrapper.addView(View(this).apply {
+            setBackgroundColor(0xFFF0F0F2.toInt())
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1)
+        })
+        return wrapper
+    }
+
+    private fun buildNavDrawer(): View {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFFFFFFFF.toInt())
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(28), dp(16), dp(20))
+        }
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.logo_home)
+            val s = dp(40); layoutParams = LinearLayout.LayoutParams(s, s)
+        })
+        val ht = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            lp.marginStart = dp(12); layoutParams = lp
+        }
+        ht.addView(TextView(this).apply {
+            text = "MOLING"; textSize = 19f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF1A1C25.toInt())
+        })
+        ht.addView(TextView(this).apply {
+            text = currentModel?.name?.let { "模型：$it" } ?: "AI 自动化助手"
+            textSize = 12f; setTextColor(0xFF8A8F9C.toInt())
+            this@apply.setPadding(0, dp(2), 0, 0)
+        })
+        header.addView(ht)
+        panel.addView(header)
+        panel.addView(navDivider())
+
+        fun close() = drawer.closeDrawer(Gravity.START)
+
+        val modeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(10), dp(16), dp(10))
+        }
+        val modeCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        modeCol.addView(TextView(this).apply {
+            text = "聊天模式"; textSize = 15f; setTextColor(0xFF1A1C25.toInt())
+        })
+        val modeSub = TextView(this).apply {
+            textSize = 11f; setTextColor(0xFF8A8F9C.toInt()); setPadding(0, dp(2), 0, 0)
+        }
+        modeCol.addView(modeSub)
+        modeRow.addView(modeCol)
+        val modeSw = android.widget.Switch(this).apply {
+            isChecked = Store.isChatOnly()
+            setOnCheckedChangeListener { _, b ->
+                Store.setChatOnly(b)
+                chatModeSub?.text = if (b) "当前：聊天模式（仅聊天·陪伴）" else "当前：工作模式（完整工具）"
+            }
+        }
+        modeSub.text = if (Store.isChatOnly()) "当前：聊天模式（仅聊天·陪伴）" else "当前：工作模式（完整工具）"
+        modeRow.addView(modeSw)
+        chatModeSw = modeSw
+        chatModeSub = modeSub
+        panel.addView(modeRow)
+        panel.addView(navDivider())
+
+        val floatRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(10), dp(16), dp(10))
+        }
+        val floatCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        floatCol.addView(TextView(this).apply {
+            text = "悬浮窗"; textSize = 15f; setTextColor(0xFF1A1C25.toInt())
+        })
+        val fSub = TextView(this).apply {
+            textSize = 11f; setTextColor(0xFF8A8F9C.toInt()); setPadding(0, dp(2), 0, 0)
+        }
+        floatCol.addView(fSub)
+        floatRow.addView(floatCol)
+        val fSw = android.widget.Switch(this).apply {
+            isChecked = Store.floatEnable()
+            setOnCheckedChangeListener { _, on ->
+                if (floatSwBusy) return@setOnCheckedChangeListener
+                if (on) {
+                    if (!android.provider.Settings.canDrawOverlays(this@ChatActivity)) {
+
+                        floatSwBusy = true
+                        isChecked = false
+                        floatSwBusy = false
+                        Toast.makeText(this@ChatActivity, "请先授予「显示在其他应用上层」权限", Toast.LENGTH_SHORT).show()
+                        try {
+                            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${packageName}")))
+                        } catch (_: Exception) {}
+                        updateFloatSubText()
+                        return@setOnCheckedChangeListener
+                    }
+                }
+                Store.setFloatEnable(on)
+                if (on) com.autopilot.app.ui.FloatingService.start(this@ChatActivity)
+                else {
+                    com.autopilot.app.ui.FloatingStatus.detach()
+                    com.autopilot.app.ui.FloatingService.stop(this@ChatActivity)
+                }
+                updateFloatSubText()
+            }
+        }
+        floatRow.addView(fSw)
+        floatSw = fSw
+        floatSub = fSub
+        updateFloatSubText()
+        panel.addView(floatRow)
+        panel.addView(navDivider())
+
+        panel.addView(navItem("🏠", "功能首页") {
+            close(); startActivity(Intent(this@ChatActivity, MainActivity::class.java))
+        })
+        panel.addView(navItem("✎", "新对话") { close(); newConversation() })
+        panel.addView(navItem("🕐", "历史记录") { close(); showHistory() })
+        panel.addView(navItem("⏰", "定时指令管理", ScheduleManager.list(this).size.let { if (it > 0) "$it" else null }, { scheduleBadge = it }) {
+            close(); startActivity(Intent(this@ChatActivity, ScheduleActivity::class.java))
+        })
+        panel.addView(navItem("➕", "新增定时指令") {
+            close(); ScheduleAiDialog.show(this@ChatActivity, input.text?.toString()?.trim().orEmpty())
+        })
+        panel.addView(navItem("🗑", "删除当前对话") { close(); deleteCurrent() })
+
+        panel.addView(navDivider())
+
+        panel.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        })
+        panel.addView(TextView(this).apply {
+            text = "AI 会自主选择无障碍 / Shizuku 执行操作"; textSize = 11f
+            setTextColor(0xFFB4B7C0.toInt()); setPadding(dp(20), 0, dp(16), dp(20))
+        })
+        return panel
+    }
+
+    private fun navDivider(): View = View(this).apply {
+        setBackgroundColor(0xFFF0F0F2.toInt())
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1)
+    }
+
+    private fun navItem(icon: String, label: String, badge: String? = null, badgeRef: ((TextView) -> Unit)? = null, onClick: () -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(13), dp(16), dp(13))
+            isClickable = true
+            val tv = android.util.TypedValue()
+            context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+            setBackgroundResource(tv.resourceId)
+            setOnClickListener { onClick() }
+        }
+        row.addView(TextView(this).apply {
+            text = icon; textSize = 17f
+            layoutParams = LinearLayout.LayoutParams(dp(30), LinearLayout.LayoutParams.WRAP_CONTENT)
+        })
+        row.addView(TextView(this).apply {
+            text = label; textSize = 15f; setTextColor(0xFF1A1C25.toInt())
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (badge != null) row.addView(TextView(this).apply {
+            text = badge; textSize = 12f; setTextColor(0xFFFFFFFF.toInt())
+            gravity = Gravity.CENTER
+            val s = dp(22)
+            background = rounded(0xFF4D6BFE.toInt(), dp(11))
+            setPadding(dp(8), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, s)
+            badgeRef?.invoke(this)
+        })
+        return row
+    }
+
+    private fun syncChatModeSwitch() {
+        val sw = chatModeSw ?: return
+        val on = Store.isChatOnly()
+        if (sw.isChecked != on) sw.isChecked = on
+        chatModeSub?.text = if (on) "当前：聊天模式（仅聊天·陪伴）" else "当前：工作模式（完整工具）"
+    }
+
+    private fun updateFloatSubText() {
+        floatSub?.text = if (Store.floatEnable()) "当前：已开启（退出应用也会保留）" else "当前：已关闭"
+    }
+
+    private fun syncFloatSwitch() {
+        val sw = floatSw ?: return
+        val on = Store.floatEnable()
+        if (sw.isChecked != on) {
+            floatSwBusy = true
+            sw.isChecked = on
+            floatSwBusy = false
+        }
+        updateFloatSubText()
+    }
+
+    private fun refreshScheduleBadge() {
+        val n = ScheduleManager.list(this).size
+        val b = scheduleBadge ?: return
+        b.text = if (n > 0) "$n" else ""
+        b.visibility = if (n > 0) View.VISIBLE else View.GONE
+    }
+
+    private fun makeSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit): TextView {
+        val tv = TextView(this)
+        var state = checked
+        fun refresh() {
+            tv.text = if (state) "$label ✓" else label
+            tv.setTextColor(if (state) 0xFFFFFFFF.toInt() else 0xFF555A66.toInt())
+            tv.background = rounded(
+                if (state) 0xFF4D6BFE.toInt() else 0xFFF1F2F5.toInt(),
+                dp(16)
+            )
+        }
+        refresh()
+        tv.textSize = 12f
+        tv.setPadding(dp(12), dp(6), dp(12), dp(6))
+        tv.gravity = Gravity.CENTER
+        tv.setOnClickListener {
+            state = !state
+            onChange(state)
+            refresh()
+        }
+        return tv
+    }
+
+    private fun togglePause() {
+        if (!AgentLoop.isRunning) { toast("当前没有执行中的任务"); return }
+        if (AgentLoop.isPaused) {
+            AgentLoop.resume()
+            btnPause.text = "⏸"
+            btnPause.setTextColor(0xFF8A8F9C.toInt())
+        } else {
+            AgentLoop.pause()
+            btnPause.text = "▶"
+            btnPause.setTextColor(0xFF8A8F9C.toInt())
+        }
+    }
+
+    private fun textButton(s: String, size: Int, bold: Boolean = false, color: Int = 0xFF1A1C25.toInt(), onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = s
+            textSize = size.toFloat()
+            setTextColor(color)
+            typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            gravity = Gravity.CENTER
+            setOnClickListener { onClick() }
+        }
+
+    private fun buildInputBar(): View {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFFFFFFFF.toInt())
+            setPadding(dp(12), dp(6), dp(12), dp(10))
+        }
+
+        wrap.addView(View(this).apply {
+            setBackgroundColor(0xFFF0F0F2.toInt())
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
+                bottomMargin = dp(8)
+            }
+        })
+
+        val pillRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(2), dp(8))
+        }
+        pillRow.addView(makeSwitch("🧠 深度思考", deepThinkingEnabled) {
+            deepThinkingEnabled = it
+            getSharedPreferences("autopilot_store", MODE_PRIVATE).edit().putBoolean("chat_deep", it).apply()
+        })
+        pillRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(8), 1) })
+        pillRow.addView(makeSwitch("🌐 联网搜索", webSearchEnabled) {
+            webSearchEnabled = it
+            getSharedPreferences("autopilot_store", MODE_PRIVATE).edit().putBoolean("chat_web", it).apply()
+        })
+        wrap.addView(pillRow)
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.BOTTOM
+            background = rounded(0xFFF4F4F6.toInt(), dp(24))
+            setPadding(dp(16), dp(6), dp(6), dp(6))
+        }
+        input = EditText(this).apply {
+            hint = "给「MOLING」发送消息，可直接交代任务…"
+            textSize = 15f
+            setTextColor(0xFF1A1C25.toInt())
+            setHintTextColor(0xFFB4B7C0.toInt())
+            setBackgroundResource(0)
+            maxLines = 5
+            isVerticalScrollBarEnabled = true
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setOnEditorActionListener { _, action, _ ->
+                if (action == EditorInfo.IME_ACTION_SEND) { send(); true } else false
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                topMargin = dp(6); bottomMargin = dp(6)
+            }
+        }
+
+        val sendBtn = TextView(this).apply {
+            text = "↑"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            val s = dp(36)
+            layoutParams = LinearLayout.LayoutParams(s, s)
+        }
+        sendButton = sendBtn
+        fun refreshSend() = refreshSendState()
+        sendBtn.setOnClickListener { send() }
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { refreshSend() }
+        })
+        refreshSend()
+        box.addView(input)
+
+        val attachBtn = TextView(this).apply {
+            text = "＋"
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF555A66.toInt())
+            val s = dp(36)
+            layoutParams = LinearLayout.LayoutParams(s, s)
+            setOnClickListener { showAttachMenu() }
+        }
+        box.addView(attachBtn)
+        box.addView(sendBtn)
+
+        val previewScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        val previewRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(6), dp(4), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        previewScroll.addView(previewRow)
+        pendingImageRow = previewRow
+        pendingImageScroll = previewScroll
+        wrap.addView(previewScroll)
+
+        val chip = TextView(this).apply {
+            textSize = 11.5f
+            setTextColor(0xFF5B6470.toInt())
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = rounded(0xFFF1F3F6.toInt(), dp(10))
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(6), 0, dp(6), dp(4)) }
+        }
+        statChip = chip
+        wrap.addView(chip)
+        wrap.addView(box)
+        return wrap
+    }
+
+    private fun startStatChip() {
+        val chip = statChip ?: return
+        chipSeenActive = false
+        chip.setTextColor(0xFF5B6470.toInt())
+        chip.visibility = View.VISIBLE
+        chip.text = "● 准备中…"
+        mainHandler.removeCallbacks(statTick)
+        mainHandler.post(statTick)
+    }
+
+    private fun finishStatChip(mark: String) {
+        mainHandler.removeCallbacks(statTick)
+        val chip = statChip ?: return
+        if (!chipSeenActive) { chip.visibility = View.GONE; return }
+        chip.visibility = View.VISIBLE
+        chip.setTextColor(0xFF3F7A5E.toInt())
+        chip.text = buildStatText(mark)
+    }
+
+    private val statTick = object : Runnable {
+        override fun run() {
+            val chip = statChip ?: return
+            if (AgentLoop.liveActive) chipSeenActive = true
+            if (!AgentLoop.liveActive && !AgentLoop.isRunning) {
+
+                if (chipSeenActive) {
+                    chip.visibility = View.VISIBLE
+                    chip.setTextColor(0xFF3F7A5E.toInt())
+                    chip.text = buildStatText("✓ 完成")
+                }
+                return
+            }
+            chip.visibility = View.VISIBLE
+            chip.text = buildStatText("")
+            mainHandler.postDelayed(this, 500)
+        }
+    }
+
+    private fun buildStatText(mark: String): String {
+        val sec = ((System.currentTimeMillis() - AgentLoop.liveStartMs) / 1000).coerceAtLeast(0)
+        val time = if (sec >= 60) "${sec / 60}分${sec % 60}秒" else "${sec}秒"
+        val ctx = AgentLoop.liveCtxChars
+        val ctxText = if (ctx >= 1000) String.format("%.1fK", ctx / 1000.0) else "$ctx"
+        val thr = Store.compressThreshold()
+        val pct = if (thr > 0) (ctx * 100 / thr) else 0
+        val head = if (mark.isBlank()) "● 第 ${AgentLoop.liveTurn}/${AgentLoop.liveMax} 回合"
+                   else "$mark ${AgentLoop.liveTurn} 回合"
+        val sb = StringBuilder(head)
+            .append(" · 工具 ").append(AgentLoop.liveTools).append(" 次")
+            .append(" · ").append(time)
+            .append(" · 上下文 ").append(ctxText).append("（").append(pct).append("%）")
+
+        if (AgentLoop.liveCacheKnown && AgentLoop.livePromptTokens > 0) {
+            val rate = AgentLoop.liveCacheHit * 100 / AgentLoop.livePromptTokens
+            sb.append(" · 缓存 ").append(rate).append("%")
+        }
+        return sb.toString()
+    }
+
+    private fun showAttachMenu() {
+        AlertDialog.Builder(this)
+            .setItems(arrayOf("图片（可多选）", "文件（文档 · 文本 · 代码 · CSV · JSON）")) { _, which ->
+                if (which == 0) {
+                    try { pickImage.launch("image/*") } catch (e: Exception) { toast("无法打开相册: ${e.message}") }
+                } else {
+                    try {
+                        pickFile.launch(arrayOf("*/*"))
+                    } catch (e: Exception) {
+                        toast("无法打开文件选择器: ${e.message}")
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun handlePickedFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        lifecycleScope.launch {
+            val imgs = mutableListOf<Uri>()
+            val texts = mutableListOf<PendingFile>()
+            var rejected = 0
+            withContext(Dispatchers.IO) {
+                for (u in uris) {
+                    val mime = try { contentResolver.getType(u) ?: "" } catch (_: Exception) { "" }
+                    if (mime.startsWith("image/")) { imgs.add(u); continue }
+                    val body = readAsText(u)
+                    if (body == null) rejected++ else texts.add(PendingFile(displayName(u), body))
+                }
+            }
+            if (imgs.isNotEmpty()) handlePickedImages(imgs)
+            if (texts.isNotEmpty()) {
+                val room = MAX_PENDING_FILES - pendingFiles.size
+                if (room <= 0) {
+                    toast("最多只能带 $MAX_PENDING_FILES 个文件")
+                } else {
+                    pendingFiles.addAll(texts.take(room))
+                    renderPendingImages()
+                    refreshSendState()
+                    toast("已加入 ${pendingFiles.size} 个文件，发送时一起给 AI")
+                }
+            }
+            if (rejected > 0) toast("有 $rejected 个文件读不出文本（PDF / Word / 压缩包等二进制格式暂不支持）")
+        }
+    }
+
+    private fun displayName(uri: Uri): String {
+        var name = "文件"
+        try {
+            contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && c.moveToFirst()) {
+                    val v = c.getString(idx)
+                    if (!v.isNullOrBlank()) name = v
+                }
+            }
+        } catch (_: Exception) {}
+        if (name == "文件") name = uri.lastPathSegment?.substringAfterLast('/') ?: "文件"
+        return name
+    }
+
+    private fun readAsText(uri: Uri): String? {
+        return try {
+            val bytes = contentResolver.openInputStream(uri)?.use { ins ->
+                val buf = ByteArray(MAX_FILE_BYTES)
+                var off = 0
+                while (off < buf.size) {
+                    val n = ins.read(buf, off, buf.size - off)
+                    if (n <= 0) break
+                    off += n
+                }
+                buf.copyOf(off)
+            } ?: return null
+            if (bytes.isEmpty()) return null
+            val probe = minOf(bytes.size, 4096)
+            for (i in 0 until probe) if (bytes[i] == 0.toByte()) return null
+            var s = String(bytes, Charsets.UTF_8).trim()
+            if (s.isEmpty()) return null
+            if (s.length > MAX_FILE_CHARS) s = s.take(MAX_FILE_CHARS) + "\n…（文件过长，已截断）"
+            s
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun buildAttachmentBlock(): String {
+        if (pendingFiles.isEmpty()) return ""
+        val sb = StringBuilder()
+        var used = 0
+        for (f in pendingFiles) {
+            val room = MAX_FILES_TOTAL_CHARS - used
+            if (room <= 0) break
+            var body = f.text
+            if (body.length > room) body = body.take(room) + "\n…（超出单条消息附件总上限，已截断）"
+            used += body.length
+            val safeName = f.name.replace("\"", "'")
+            sb.append("<attachment name=\"").append(safeName).append("\">\n")
+            sb.append(body).append("\n</attachment>\n\n")
+        }
+        return sb.toString().trim()
+    }
+
+    private fun stripAttachments(s: String): String {
+        if (!s.contains("<attachment ")) return s
+        val re = Regex("<attachment name=\"([^\"]*)\">[\\s\\S]*?</attachment>")
+        return re.replace(s) { m -> "[附件: ${m.groupValues[1]}]" }.trim()
+    }
+
+    private fun handlePickedImages(uris: List<Uri>) {
+        val room = MAX_PENDING_IMAGES - pendingImages.size
+        if (room <= 0) { toast("最多只能带 $MAX_PENDING_IMAGES 张图片"); return }
+        val accepted = uris.take(room)
+        if (accepted.size < uris.size) toast("最多 $MAX_PENDING_IMAGES 张，已忽略多余的 ${uris.size - accepted.size} 张")
+        lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                accepted.mapNotNull { uri ->
+                    compressToB64(uri)?.let { PendingImage(it, uri) }
+                }
+            }
+            if (loaded.isEmpty()) { toast("无法读取图片"); return@launch }
+            if (loaded.size < accepted.size) toast("有 ${accepted.size - loaded.size} 张图片读取失败")
+            pendingImages.addAll(loaded)
+            renderPendingImages()
+            refreshSendState()
+            toast("已选 ${pendingImages.size} 张，发送时一起发给 AI")
+        }
+    }
+
+    private fun renderPendingImages() {
+        val row = pendingImageRow ?: return
+        val scroll = pendingImageScroll ?: return
+        row.removeAllViews()
+        if (pendingImages.isEmpty() && pendingFiles.isEmpty()) {
+            scroll.visibility = View.GONE
+            return
+        }
+        for ((index, item) in pendingImages.withIndex()) {
+            val cell = FrameLayout(this).apply {
+                val s = dp(52)
+                layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = dp(8) }
+            }
+            cell.addView(ImageView(this).apply {
+                setImageURI(item.uri)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                background = rounded(0xFFF1F2F5.toInt(), dp(8))
+                clipToOutline = true
+            })
+            cell.addView(TextView(this).apply {
+                text = "✕"
+                textSize = 10f
+                gravity = Gravity.CENTER
+                setTextColor(0xFFFFFFFF.toInt())
+                background = rounded(0xCC000000.toInt(), dp(9))
+                val s = dp(18)
+                layoutParams = FrameLayout.LayoutParams(s, s, Gravity.TOP or Gravity.END)
+                setOnClickListener {
+                    if (index in pendingImages.indices) {
+                        pendingImages.removeAt(index)
+                        renderPendingImages()
+                        refreshSendState()
+                    }
+                }
+            })
+            row.addView(cell)
+        }
+        if (pendingImages.isNotEmpty()) {
+            row.addView(TextView(this).apply {
+                text = "${pendingImages.size}/$MAX_PENDING_IMAGES"
+                textSize = 12f
+                setTextColor(0xFF8A8F9C.toInt())
+                setPadding(dp(2), 0, dp(8), 0)
+            })
+        }
+
+        for ((index, f) in pendingFiles.withIndex()) {
+            val label = TextView(this).apply {
+                text = "📄 ${f.name} ✕"
+                textSize = 12f
+                setTextColor(0xFF4D5A66.toInt())
+                background = rounded(0xFFF0F2F5.toInt(), dp(10))
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) }
+                setOnClickListener {
+                    if (index in pendingFiles.indices) {
+                        pendingFiles.removeAt(index)
+                        renderPendingImages()
+                        refreshSendState()
+                    }
+                }
+            }
+            row.addView(label)
+        }
+        scroll.visibility = View.VISIBLE
+    }
+
+    private fun refreshSendState() {
+        val btn = sendButton ?: return
+        val has = input.text.isNotBlank() || pendingImages.isNotEmpty() || pendingFiles.isNotEmpty()
+        btn.setTextColor(if (has) 0xFFFFFFFF.toInt() else 0xFFB4B7C0.toInt())
+        btn.background = rounded(if (has) 0xFF4D6BFE.toInt() else 0xFFE6E7EB.toInt(), dp(18))
+        btn.isEnabled = has
+    }
+
+    private fun compressToB64(uri: Uri): String? {
+        return try {
+            val input = contentResolver.openInputStream(uri) ?: return null
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeStream(input, null, opts)
+            input.close()
+            var sample = 1
+            while (opts.outWidth / sample > 1280 || opts.outHeight / sample > 1280) sample *= 2
+            val real = BitmapFactory.Options().apply { inSampleSize = sample }
+            val input2 = contentResolver.openInputStream(uri) ?: return null
+            val bmp = BitmapFactory.decodeStream(input2, null, real)
+            input2.close()
+            if (bmp == null) return null
+            val out = java.io.ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            bmp.recycle()
+            android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+        } catch (e: Exception) { null }
+    }
+
+    private data class PendingImage(val b64: String, val uri: Uri)
+
+    private data class PendingFile(val name: String, val text: String)
+    private val pendingImages = mutableListOf<PendingImage>()
+    private val pendingFiles = mutableListOf<PendingFile>()
+    private var pendingImageRow: LinearLayout? = null
+    private var pendingImageScroll: HorizontalScrollView? = null
+    private var sendButton: TextView? = null
+    private val pickImage = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isNotEmpty()) handlePickedImages(uris)
+    }
+    private val pickFile = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (!uris.isNullOrEmpty()) handlePickedFiles(uris)
+    }
+
+    private fun loadOrNewConversation() {
+
+        conversation = ChatStore.newConversation(this)
+        renderMessages()
+        updateHeader()
+    }
+
+    private fun newConversation() {
+        conversation = ChatStore.newConversation(this)
+        renderMessages()
+        updateHeader()
+    }
+
+    private fun deleteCurrent() {
+        val conv = conversation ?: return
+        AlertDialog.Builder(this)
+            .setTitle("删除对话")
+            .setMessage("确定删除当前对话「${conv.title}」吗？此操作不可恢复。")
+            .setPositiveButton("删除") { _, _ ->
+                ChatStore.delete(this, conv.id)
+                conversation = ChatStore.newConversation(this)
+                renderMessages()
+                updateHeader()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showHistory() {
+        var manageMode = false
+        val checked = linkedSetOf<String>()
+        val listContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val scroll = ScrollView(this).apply { addView(listContainer) }
+        val df = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+        var dlg: AlertDialog? = null
+        var btnSelectAll: android.widget.Button? = null
+        var btnDelete: android.widget.Button? = null
+        var btnToggle: android.widget.Button? = null
+
+        fun openConversation(c: ChatStore.Conversation) {
+
+            val full = ChatStore.load(this, c.id) ?: c
+            ChatStore.setActive(this, full.id)
+            conversation = full
+            renderMessages()
+            updateHeader()
+            dlg?.dismiss()
+        }
+
+        fun deleteById(id: String, after: () -> Unit = {}) {
+            ChatStore.delete(this, id)
+            if (conversation?.id == id) {
+                conversation = ChatStore.newConversation(this)
+                renderMessages()
+                updateHeader()
+            }
+            after()
+        }
+
+        fun renameConversation(c: ChatStore.Conversation, after: () -> Unit) {
+            val et = EditText(this).apply {
+                setText(c.title)
+                setSelection(c.title.length)
+                setPadding(dp(20), dp(12), dp(20), dp(4))
+            }
+            AlertDialog.Builder(this)
+                .setTitle("重命名对话")
+                .setView(et)
+                .setPositiveButton("保存") { _, _ ->
+                    val t = et.text.toString().trim()
+                    if (t.isNotEmpty()) {
+
+                        c.title = t
+                        ChatStore.saveMeta(this, c.id, title = t)
+                        if (conversation?.id == c.id) updateHeader()
+                        after()
+                    }
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+
+        fun pinConversation(c: ChatStore.Conversation, after: () -> Unit = {}) {
+            c.pinned = !c.pinned
+            ChatStore.saveMeta(this, c.id, pinned = c.pinned)
+            after()
+        }
+
+        fun renderAll() {
+
+            lifecycleScope.launch {
+                val list = withContext(Dispatchers.IO) { ChatStore.list(this@ChatActivity) }
+                    .sortedWith(compareByDescending<ChatStore.Conversation> { it.pinned }.thenByDescending { it.time })
+                listContainer.removeAllViews()
+            if (list.isEmpty()) {
+                listContainer.addView(TextView(this@ChatActivity).apply {
+                    text = "暂无历史对话"
+                    textSize = 14f
+                    setTextColor(0xFF8A8F9C.toInt())
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(36), 0, dp(36))
+                })
+            }
+            for (c in list) {
+                val row = LinearLayout(this@ChatActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(20), dp(12), dp(16), dp(12))
+                    isClickable = true
+                    val tv2 = android.util.TypedValue()
+                    context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv2, true)
+                    setBackgroundResource(tv2.resourceId)
+                }
+                val cb = CheckBox(this@ChatActivity).apply {
+                    visibility = if (manageMode) View.VISIBLE else View.GONE
+                    isChecked = c.id in checked
+                    setOnClickListener {
+                        if (isChecked) checked.add(c.id) else checked.remove(c.id)
+                        btnDelete?.text = if (checked.isEmpty()) "删除所选" else "删除所选(${checked.size})"
+                    }
+                }
+                val tv = TextView(this@ChatActivity).apply {
+                    text = "${if (c.pinned) "📌 " else ""}${c.title}\n${df.format(java.util.Date(c.time))}"
+                    textSize = 14f
+                    setTextColor(0xFF1A1C25.toInt())
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) }
+                }
+                row.addView(cb)
+                row.addView(tv)
+                row.setOnClickListener {
+                    if (manageMode) {
+                        cb.isChecked = !cb.isChecked
+                        if (cb.isChecked) checked.add(c.id) else checked.remove(c.id)
+                        btnDelete?.text = if (checked.isEmpty()) "删除所选" else "删除所选(${checked.size})"
+                    } else openConversation(c)
+                }
+                row.setOnLongClickListener {
+                    if (manageMode) return@setOnLongClickListener false
+                    AlertDialog.Builder(this@ChatActivity)
+                        .setTitle(c.title)
+                        .setItems(arrayOf("重命名", if (c.pinned) "取消置顶" else "置顶", "删除")) { _, w ->
+                            when (w) {
+                                0 -> renameConversation(c) { renderAll() }
+                                1 -> pinConversation(c) { renderAll() }
+                                2 -> AlertDialog.Builder(this@ChatActivity)
+                                    .setTitle("删除对话")
+                                    .setMessage("确定删除「${c.title}」吗？此操作不可恢复。")
+                                    .setPositiveButton("删除") { _, _ -> deleteById(c.id) { renderAll() } }
+                                    .setNegativeButton("取消", null)
+                                    .show()
+                            }
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                    true
+                }
+                listContainer.addView(row)
+            }
+            btnToggle?.text = if (manageMode) "完成" else "管理"
+            btnSelectAll?.visibility = if (manageMode) View.VISIBLE else View.GONE
+            btnDelete?.visibility = if (manageMode) View.VISIBLE else View.GONE
+            btnDelete?.text = if (checked.isEmpty()) "删除所选" else "删除所选(${checked.size})"
+            }
+        }
+
+        val bottomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        fun mkBtn(label: String, onClick: () -> Unit) = android.widget.Button(this).apply {
+            text = label
+            textSize = 13f
+            stateListAnimator = null
+            background = rounded(0xFFF1F2F5.toInt(), dp(8))
+            setTextColor(0xFF1A1C25.toInt())
+            val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            lp.setMargins(dp(4), 0, dp(4), 0)
+            layoutParams = lp
+            setOnClickListener { onClick() }
+        }
+        btnSelectAll = mkBtn("全选") {
+
+            lifecycleScope.launch {
+                val all = withContext(Dispatchers.IO) { ChatStore.list(this@ChatActivity) }.map { it.id }
+                if (checked.size == all.size) checked.clear() else { checked.clear(); checked.addAll(all) }
+                renderAll()
+            }
+        }
+        btnDelete = mkBtn("删除所选") {
+            if (checked.isEmpty()) { toast("请先勾选要删除的对话"); return@mkBtn }
+            AlertDialog.Builder(this)
+                .setTitle("批量删除")
+                .setMessage("确定删除选中的 ${checked.size} 个对话吗？此操作不可恢复。")
+                .setPositiveButton("删除") { _, _ ->
+                    checked.toList().forEach { deleteById(it) }
+                    checked.clear()
+                    renderAll()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+        btnToggle = mkBtn("管理") {
+            manageMode = !manageMode
+            checked.clear()
+            renderAll()
+        }
+        bottomRow.addView(btnSelectAll)
+        bottomRow.addView(btnDelete)
+        bottomRow.addView(btnToggle)
+
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(bottomRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+
+        wrap.layoutParams = android.widget.FrameLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.7).toInt())
+
+        dlg = AlertDialog.Builder(this)
+            .setTitle("历史对话（长按可重命名/删除）")
+            .setView(wrap)
+            .setNegativeButton("关闭", null)
+            .create()
+        renderAll()
+        dlg.show()
+    }
+
+    private fun saveConversation() {
+        val conv = conversation ?: return
+        ChatStore.save(this, conv)
+    }
+
+    private fun pickModelIfNeeded() {
+        val models = Store.getModels()
+        if (models.isEmpty()) {
+            modelLabel.text = "未配置模型 · 点击添加"
+            modelLabel.setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle("需要先添加模型")
+                    .setMessage("AI 对话需要一个模型配置。请先到「模型」页添加 OpenAI 兼容的模型（如 DeepSeek / 通义千问 / OpenAI）。")
+                    .setPositiveButton("去添加") { _, _ ->
+                        startActivity(android.content.Intent(this, com.autopilot.app.ui.ModelEditActivity::class.java))
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+            return
+        }
+        val saved = Store.defaultModelId()?.let { Store.getModel(it) }
+        currentModel = saved ?: models.first()
+        modelLabel.text = "模型: ${currentModel?.name} ›"
+        modelLabel.setOnClickListener { showModelPicker() }
+    }
+
+    private fun showModelPicker() {
+        try {
+            val models = Store.getModels()
+            if (models.isEmpty()) {
+                pickModelIfNeeded()
+                return
+            }
+            val names = models.map { m ->
+                var s = m.name
+                if (m.model.isNotBlank()) s += "  (${m.model})"
+                s
+            }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("选择模型")
+                .setItems(names) { _, i ->
+                    if (i in models.indices) {
+                        currentModel = models[i]
+                        Store.setLastModel(models[i].id)
+                        modelLabel.text = "模型: ${currentModel?.name} ›"
+                        updateHeader()
+                    }
+                }
+                .show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "打开模型列表失败: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val welcomeLines = listOf(
+        "你今天想做什么？",
+        "嗨，今天想让我帮你做点什么？",
+        "来了？说个需求，我来动手。",
+        "想让我帮你搞定什么？",
+        "今天有什么我能效劳的？",
+        "随时待命，想从哪件事开始？",
+        "有什么任务，尽管交给我。",
+        "我在呢，想让手机帮你做什么？",
+        "一句话告诉我，剩下的交给我。",
+        "今天的第一件事，是什么？",
+        "需要我帮你操作、查询，还是聊点别的？",
+        "别客气，直接说你想做什么。",
+        "新对话已就绪，我们开始吧。",
+        "想打开哪个 App，或者查点什么？",
+        "你的数字助手已上线，请吩咐。",
+        "今天想让我帮你省点时间吗？",
+        "有什么重复的小事，交给我自动化？",
+        "说吧，这次想让我做什么？",
+        "我准备好了，你的下一个指令是？",
+        "想自动化点什么？尽管开口。"
+    )
+
+    private fun showWelcome() {
+        if (conversation?.messages?.isNotEmpty() == true) return
+        val dm = resources.displayMetrics
+        val block = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+
+            setPadding(dp(20), (dm.heightPixels * 0.10f).toInt(), dp(20), dp(20))
+        }
+
+        val homePhoto = com.autopilot.app.data.Personalize.circleDrawable(
+            this, com.autopilot.app.data.Personalize.HOME_IMAGE)
+        block.addView(ImageView(this).apply {
+            if (homePhoto != null) setImageDrawable(homePhoto)
+            else setImageResource(R.drawable.logo_home)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            val s = dp(150)
+            layoutParams = LinearLayout.LayoutParams(s, s)
+        })
+
+        block.addView(TextView(this).apply {
+            text = welcomeLines.random()
+            textSize = 17f
+            setTextColor(0xFF1A1C25.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(0, dp(22), 0, 0)
+        })
+        msgContainer.addView(block)
+    }
+
+    private fun renderMessages() {
+
+        statChip?.visibility = View.GONE
+        chipSeenActive = false
+        msgContainer.removeAllViews()
+        val msgs = conversation?.messages ?: return
+        if (msgs.isEmpty()) { showWelcome(); return }
+        for (m in msgs) {
+
+            if (m.role == "tool") continue
+            if (m.role == "assistant" && (m.content.startsWith("[思考]") || m.content.startsWith("[调用工具]"))) {
+
+                if (m.content.startsWith("[调用工具]")) {
+                    val name = m.content.removePrefix("[调用工具]").trim().take(40)
+
+                    if (Store.hideToolDetail()) addProcessBubble("✓ 执行完成 ${name.replace("__", ".")} 工具")
+                    else addProcessBubble("🔧 $name")
+                }
+                continue
+            }
+            if (m.content.isEmpty()) continue
+
+            val shown = if (m.role == "user") stripAttachments(m.content) else m.content
+
+            val display = if (shown.length > 20000)
+                shown.take(20000) + "\n…（内容过长，已截断）" else shown
+            addBubble(m.role, display, m.time)
+        }
+        scrollToBottom()
+    }
+
+    private fun addProcessBubble(text: String): TextView {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, dp(3), 0, dp(3)) }
+        }
+        val tv = TextView(this).apply {
+            this.text = text
+            textSize = 11f
+            setTextColor(0xFF8A8F9C.toInt())
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+        }
+        row.addView(tv)
+        msgContainer.addView(row)
+        return tv
+    }
+
+    private fun makeAiAvatar(): View {
+        val lp = LinearLayout.LayoutParams(dp(32), dp(32)).apply { setMargins(0, dp(2), dp(8), 0) }
+        val photo = com.autopilot.app.data.Personalize.circleDrawable(this, com.autopilot.app.data.Personalize.AVATAR)
+        if (photo != null) {
+            return ImageView(this).apply {
+                setImageDrawable(photo)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                layoutParams = lp
+            }
+        }
+        return TextView(this).apply {
+            text = "AI"
+            textSize = 11f
+            setTextColor(0xFFFFFFFF.toInt())
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = rounded(0xFF4F6BFF.toInt(), dp(16))
+            layoutParams = lp
+        }
+    }
+
+    private fun addBubble(role: String, content: String, time: Long = 0L) {
+        val isUser = role == "user"
+        val isDark = (resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (isUser) Gravity.END else Gravity.START
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(0, dp(6), 0, dp(6))
+            }
+        }
+
+        if (!isUser) row.addView(makeAiAvatar())
+        val maxW = (resources.displayMetrics.widthPixels * 0.72f).toInt()
+        val bubble = TextView(this).apply {
+            text = content
+            textSize = 15f
+            setTextColor(if (isUser) 0xFFFFFFFF.toInt() else (if (isDark) 0xFFECEFF4.toInt() else 0xFF1A1C25.toInt()))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = rounded(
+                if (isUser) 0xFF4F6BFF.toInt() else (if (isDark) 0xFF2A2D35.toInt() else 0xFFF4F4F6.toInt()),
+                dp(16),
+                topRight = if (isUser) dp(4) else dp(16),
+                topLeft = if (isUser) dp(16) else dp(4)
+            )
+            setMaxWidth(maxW)
+
+            if (!isUser) {
+                setOnLongClickListener {
+                    val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("AI 回复", content))
+                    toast("已复制")
+                    true
+                }
+            }
+        }
+        if (isUser && time > 0) {
+
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.END
+            }
+            col.addView(TextView(this).apply {
+                text = com.autopilot.app.core.TimeTag.clock(time)
+                textSize = 11f
+                setTextColor(0xFF9AA0AE.toInt())
+                setPadding(0, 0, dp(4), dp(3))
+                gravity = Gravity.END
+            })
+            col.addView(bubble)
+            row.addView(col)
+        } else {
+            row.addView(bubble)
+        }
+        msgContainer.addView(row)
+        scrollToBottom()
+    }
+
+    private fun addStreamBubble(initial: String): TextView {
+        val isDark = (resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(0, dp(6), 0, dp(6))
+            }
+        }
+
+        row.addView(makeAiAvatar())
+        val maxW = (resources.displayMetrics.widthPixels * 0.72f).toInt()
+        val bubble = TextView(this).apply {
+            text = initial
+            textSize = 15f
+            setTextColor(if (isDark) 0xFFECEFF4.toInt() else 0xFF1A1C25.toInt())
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = rounded(
+                if (isDark) 0xFF2A2D35.toInt() else 0xFFF4F4F6.toInt(),
+                dp(16), topRight = dp(16), topLeft = dp(4)
+            )
+            setMaxWidth(maxW)
+        }
+        row.addView(bubble)
+        msgContainer.addView(row)
+        scrollToBottom()
+        return bubble
+    }
+
+    private fun addReasoningBubble(content: String): TextView {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(0, dp(3), 0, dp(3))
+            }
+        }
+        val maxW = (resources.displayMetrics.widthPixels * 0.78f).toInt()
+        val bubble = TextView(this).apply {
+            text = "💭 $content"
+            textSize = 12f
+            setTextColor(0xFF8A8F9C.toInt())
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = rounded(0xFFF4F4F6.toInt(), dp(12), topLeft = dp(4))
+            setMaxWidth(maxW)
+        }
+        row.addView(bubble)
+        msgContainer.addView(row)
+        scrollToBottom()
+        return bubble
+    }
+
+    private fun scrollToBottom() {
+        (msgContainer.parent as? ScrollView)?.post {
+            (msgContainer.parent as? ScrollView)?.fullScroll(View.FOCUS_DOWN)
+        }
+    }
+
+    private fun updateHeader() {
+        val conv = conversation
+        titleLabel.text = conv?.title?.ifEmpty { null } ?: "MOLING"
+    }
+
+    private fun send() {
+        val text = input.text.toString().trim()
+
+        if (compressing) { toast("正在压缩上下文，请稍候…"); return }
+
+        compressStatusText?.visibility = View.GONE
+        statusBar?.visibility = View.GONE
+        if (text.isEmpty() && pendingImages.isEmpty() && pendingFiles.isEmpty()) { toast("请输入内容或选择图片/文件"); return }
+
+        if (AgentLoop.isRunning) {
+            AgentLoop.stop()
+            toast("已中断当前任务，发送新消息")
+
+            mainHandler.postDelayed({ doSend(text) }, 300)
+            return
+        }
+        sending = false
+        doSend(text)
+    }
+
+    private fun doSend(text: String) {
+        val cfg = currentModel
+        if (cfg == null) { pickModelIfNeeded(); return }
+        val imgB64s = pendingImages.map { it.b64 }
+
+        run {
+            val disk = ChatStore.loadActive(this)
+            val mem = conversation
+            if (mem != null && disk.messages.isNotEmpty() && disk.messages.size < mem.messages.size - 10) {
+                conversation = disk
+            }
+        }
+        var conv = conversation ?: ChatStore.newConversation(this).also { conversation = it }
+        ChatStore.setActive(this, conv.id)
+
+        val pendingHistory = mutableListOf<ChatMsg>()
+        fun remember(m: ChatMsg) {
+            pendingHistory.add(m)
+            conv.messages.add(m)
+        }
+
+        cleanupIncompleteHistory(conv)
+
+        val history = conv.messages.map {
+            LlmClient.Msg(
+                role = it.role,
+                content = it.content,
+                toolCalls = it.toolCalls,
+                toolCallId = it.toolCallId,
+                isSummary = it.isSummary
+            )
+        }
+
+        val fileBlock = buildAttachmentBlock()
+        val fullInput = when {
+            fileBlock.isBlank() -> text
+            text.isBlank() -> fileBlock
+            else -> "$fileBlock\n\n$text"
+        }
+        val labels = ArrayList<String>().also {
+            if (imgB64s.isNotEmpty()) it.add(if (imgB64s.size == 1) "[图片]" else "[${imgB64s.size}张图片]")
+            if (pendingFiles.isNotEmpty()) it.add("[${pendingFiles.size}个文件]")
+        }.joinToString(" ")
+        val showText = when {
+            text.isBlank() && labels.isNotBlank() -> labels
+            labels.isBlank() -> text
+            else -> "$text $labels"
+        }
+        if (conv.messages.isEmpty()) {
+            conv.title = showText.take(16) + if (showText.length > 16) "…" else ""
+            updateHeader()
+            msgContainer.removeAllViews()
+        }
+        val nowMs = System.currentTimeMillis()
+        conv.messages.add(ChatMsg("user", if (fileBlock.isBlank()) showText else "$fileBlock\n\n$showText", time = nowMs))
+        addBubble("user", showText, nowMs)
+        input.text.clear()
+
+        pendingImages.clear()
+        pendingFiles.clear()
+        pendingImageRow?.removeAllViews()
+        pendingImageScroll?.visibility = View.GONE
+        refreshSendState()
+        sending = true
+        saveConversation()
+
+        btnPause.visibility = View.VISIBLE
+        btnPause.text = "⏸"
+        btnPause.setTextColor(0xFF8A8F9C.toInt())
+
+        startStatChip()
+
+        hiddenToolLines.clear()
+        com.autopilot.app.ui.FloatingStatus.onTurnStart()
+        lifecycleScope.launch {
+            AgentLoop.run(
+                userInput = fullInput.ifBlank { "请查看这些图片。" },
+                history = history,
+                model = cfg,
+                ctx = this@ChatActivity,
+                deepThinking = deepThinkingEnabled,
+                webSearch = webSearchEnabled,
+                userImageB64s = imgB64s,
+                callback = object : AgentLoop.AgentCallback {
+                    var aiContent = StringBuilder()
+                    var reasoningContent = StringBuilder()
+                    var lastDelta = ""
+
+                    override fun onThinking() {
+
+                        if (compressing || compressStatusText?.visibility == View.VISIBLE) {
+                            compressing = false
+                            compressStatusText?.text = "压缩成功"
+                        }
+
+                        currentAiBubble = null
+                        currentReasoningBubble = null
+                        aiContent = StringBuilder()
+                        reasoningContent = StringBuilder()
+                        lastDelta = ""
+                        if (thinkingView == null) {
+                            thinkingView = addThinkingBubble(if (deepThinkingEnabled) "深度思考中…" else "正在回复…")
+                        }
+                    }
+
+                    override fun onCompressing() {
+                        compressing = true
+                        statusBar?.visibility = View.VISIBLE
+                        compressStatusText?.visibility = View.VISIBLE
+                        compressStatusText?.text = "（已经触发上限，正在压缩上下文。）"
+                        if (thinkingView == null) {
+                            thinkingView = addThinkingBubble("正在压缩上下文…")
+                        }
+                    }
+                    override fun onReasoningDelta(delta: String) {
+                        reasoningContent.append(delta)
+                        if (currentReasoningBubble == null) {
+                            removeThinking()
+                            currentReasoningBubble = addReasoningBubble("💭 $delta")
+                        } else {
+                            currentReasoningBubble?.text = "💭 ${reasoningContent}"
+                        }
+                    }
+                    override fun onDelta(delta: String) {
+
+                        if (delta == lastDelta) return
+                        lastDelta = delta
+                        aiContent.append(delta)
+
+                        com.autopilot.app.ui.FloatingStatus.onDelta(aiContent.toString())
+                        if (currentAiBubble == null) {
+                            removeThinking()
+                            currentAiBubble = addStreamBubble(delta)
+                        } else {
+                            currentAiBubble?.text = aiContent.toString()
+                            scrollToBottom()
+                        }
+                    }
+                    override fun onToolCall(toolName: String, args: String, callId: String) {
+
+                        if (aiContent.isNotBlank()) {
+                            remember(ChatMsg("assistant", aiContent.toString()))
+                        }
+
+                        currentAiBubble = null
+                        currentReasoningBubble = null
+                        aiContent = StringBuilder()
+                        reasoningContent = StringBuilder()
+                        remember(ChatMsg(
+                            "assistant",
+                            "[调用工具] $toolName",
+                            toolCalls = listOf(LlmClient.ToolCall(callId, toolName, if (args.length > 3000) args.take(3000) + "…（参数已截断）" else args))
+                        ))
+
+                        if (Store.hideToolDetail()) {
+                            val line = addProcessBubble("⏳ 正在执行 ${prettyTool(toolName)} 工具")
+                            hiddenToolLines[callId.ifEmpty { toolName }] = line
+                        } else {
+                            addToolCallBubble(toolName, args)
+                        }
+                        com.autopilot.app.ui.FloatingStatus.onToolCall(toolName)
+                    }
+                    override fun onToolResult(toolName: String, result: String, success: Boolean, toolCallId: String) {
+                        remember(ChatMsg("tool", result, toolCallId))
+
+                        if (Store.hideToolDetail()) {
+                            val key = toolCallId.ifEmpty { toolName }
+                            val line = hiddenToolLines.remove(key)
+                            val text = if (success) "✓ 执行完成 ${prettyTool(toolName)} 工具"
+                            else "✕ ${prettyTool(toolName)} 工具执行失败"
+                            if (line != null) line.text = text else addProcessBubble(text)
+                        } else {
+                            addToolResultBubble(toolName, result, success)
+                        }
+                        com.autopilot.app.ui.FloatingStatus.onToolResult(toolName, success)
+                    }
+                    override fun onMessage(text: String) {
+
+                    }
+                    override fun onReasoning(text: String) {
+
+                    }
+                    override fun onError(error: String) {
+                        compressing = false
+                        compressStatusText?.visibility = View.GONE
+                        statusBar?.visibility = View.GONE
+                        finishStatChip("✕ 已中断")
+                        com.autopilot.app.ui.FloatingStatus.onError()
+                        removeThinking()
+
+                        if (currentAiBubble != null) {
+                            currentAiBubble?.setTextColor(0xFF8A8F9C.toInt())
+                            currentAiBubble?.text = "⚠ $error"
+                        } else {
+                            addBubble("assistant", "⚠ $error")
+                        }
+                        currentAiBubble = null
+                        currentReasoningBubble = null
+                    }
+                    override fun onPaused() {
+                        btnPause.text = "▶"
+                        btnPause.setTextColor(0xFF8A8F9C.toInt())
+                    }
+                    override fun onResumed() {
+                        btnPause.text = "⏸"
+                        btnPause.setTextColor(0xFF8A8F9C.toInt())
+                    }
+                    override fun onFinished() {
+                        compressing = false
+
+                        val finalText = aiContent.toString()
+
+                        conversation = ChatStore.loadActive(this@ChatActivity)
+                        conv = conversation ?: conv
+                        if (pendingHistory.isNotEmpty()) {
+                            conv.messages.addAll(pendingHistory)
+                            pendingHistory.clear()
+                        }
+                        val lastMsg = conv.messages.lastOrNull()
+                        if (finalText.isNotBlank() && !(lastMsg?.role == "assistant" && lastMsg.content == finalText)) {
+                            conv.messages.add(ChatMsg("assistant", finalText))
+                        }
+
+                        currentAiBubble = null
+                        currentReasoningBubble = null
+                        sending = false
+                        removeThinking()
+                        finishStatChip("✓ 完成")
+                        com.autopilot.app.ui.FloatingStatus.onDone()
+                        hiddenToolLines.clear()
+                        btnPause.visibility = View.GONE
+                        saveConversation()
+                    }
+                }
+            )
+        }
+    }
+
+    private fun prettyTool(n: String): String = n.replace("__", ".")
+
+    private fun removeThinking() {
+        thinkingView?.let { msgContainer.removeView(it) }
+        thinkingView = null
+        stopThinkingAnim()
+    }
+
+    private fun cleanupIncompleteHistory(conv: Conversation) {
+        val msgs = conv.messages
+        var i = 0
+        while (i < msgs.size) {
+            val m = msgs[i]
+            if (m.role == "assistant" && m.toolCalls.isNotEmpty()) {
+
+                val callIds = m.toolCalls.map { it.id }.toSet()
+                var hasResult = false
+                for (j in i + 1 until msgs.size) {
+                    if (msgs[j].role == "tool" && msgs[j].toolCallId in callIds) {
+                        hasResult = true
+                        break
+                    }
+                }
+                if (!hasResult) {
+
+                    msgs[i] = m.copy(toolCalls = emptyList())
+                }
+            }
+            i++
+        }
+    }
+
+    private fun addToolCallBubble(toolName: String, args: String) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(0, dp(4), 0, dp(2))
+            }
+        }
+        val displayArgs = if (args.length > 120) args.take(120) + "…" else args
+        val bubble = TextView(this).apply {
+            text = "🔧 调用工具: $toolName\n$displayArgs"
+            textSize = 12f
+            setTextColor(0xFF1A1C25.toInt())
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = rounded(0xFFF4F4F6.toInt(), dp(12), topLeft = dp(4))
+            setMaxWidth((resources.displayMetrics.widthPixels * 0.85f).toInt())
+        }
+        row.addView(bubble)
+        msgContainer.addView(row)
+        scrollToBottom()
+    }
+
+    private fun addToolResultBubble(toolName: String, result: String, success: Boolean) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(0, dp(2), 0, dp(4))
+            }
+        }
+        val color = if (success) 0xFF1A1C25.toInt() else 0xFF8A8F9C.toInt()
+        val icon = if (success) "✅" else "❌"
+        val display = if (result.length > 300) result.take(300) + "…" else result
+        val bubble = TextView(this).apply {
+            text = "$icon $toolName 结果:\n$display"
+            textSize = 11f
+            setTextColor(color)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = rounded(0xFFF4F4F6.toInt(), dp(10), topLeft = dp(4))
+            setMaxWidth((resources.displayMetrics.widthPixels * 0.85f).toInt())
+        }
+        row.addView(bubble)
+        msgContainer.addView(row)
+        scrollToBottom()
+    }
+
+    private fun addThinkingBubble(labelText: String = "正在回复…"): View {
+        val isDark = (resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(0, dp(5), 0, dp(5))
+            }
+        }
+        val bubble = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = rounded(
+                if (isDark) 0xFF2A2D35.toInt() else 0xFFFFFFFF.toInt(),
+                dp(20), topLeft = dp(4)
+            )
+        }
+        val dots = TextView(this).apply {
+            text = "●○○"
+            textSize = 14f
+            setTextColor(0xFF1A1C25.toInt())
+        }
+        val label = TextView(this).apply {
+            text = labelText
+            textSize = 13f
+            setTextColor(if (isDark) 0xFF8A8F9C.toInt() else 0xFF555A66.toInt())
+            setPadding(dp(8), 0, 0, 0)
+        }
+        bubble.addView(dots)
+        bubble.addView(label)
+        row.addView(bubble)
+        msgContainer.addView(row)
+        scrollToBottom()
+
+        val frames = arrayOf("●○○", "○●○", "○○●")
+        var idx = 0
+        thinkingAnimRunnable = object : Runnable {
+            override fun run() {
+                idx = (idx + 1) % 3
+                dots.text = frames[idx]
+                mainHandler.postDelayed(this, 400)
+            }
+        }
+        mainHandler.postDelayed(thinkingAnimRunnable!!, 400)
+        return row
+    }
+
+    private fun stopThinkingAnim() {
+        thinkingAnimRunnable?.let { mainHandler.removeCallbacks(it) }
+        thinkingAnimRunnable = null
+    }
+
+    private fun rounded(color: Int, radius: Int, topRight: Int = radius, topLeft: Int = radius, bottomRight: Int = radius, bottomLeft: Int = radius): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadii = floatArrayOf(
+                topLeft.toFloat(), topLeft.toFloat(),
+                topRight.toFloat(), topRight.toFloat(),
+                bottomRight.toFloat(), bottomRight.toFloat(),
+                bottomLeft.toFloat(), bottomLeft.toFloat()
+            )
+        }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun toast(s: String) {
+        android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show()
+    }
+}

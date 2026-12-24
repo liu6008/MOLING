@@ -1,0 +1,67 @@
+[
+  {
+    "name": "每日天气语音播报",
+    "desc": "搜索今天天气并用语音朗读",
+    "steps": [
+      {"tool": "web.search", "params": {"query": "今天天气"}},
+      {"tool": "sys.tts", "params": {"text": "天气已查询，请查看结果"}}
+    ]
+  },
+  {
+    "name": "查看下载文件夹",
+    "desc": "列出 Download 目录下的文件",
+    "steps": [
+      {"tool": "info.files", "params": {"dir": "/sdcard/Download"}}
+    ]
+  },
+  {
+    "name": "夜间护眼模式",
+    "desc": "降低屏幕亮度并关闭媒体音量",
+    "steps": [
+      {"tool": "sys.brightness", "params": {"value": "20"}},
+      {"tool": "sys.volume", "params": {"value": "0"}}
+    ]
+  },
+  {
+    "name": "识别当前屏幕文字",
+    "desc": "截图并通过 AI 识别屏幕上的所有文字",
+    "steps": [
+      {"tool": "image.ocr", "params": {"use_screen": "true"}}
+    ]
+  },
+  {
+    "name": "读取最近通知",
+    "desc": "读取通知栏最近 10 条消息",
+    "steps": [
+      {"tool": "info.notifications", "params": {"limit": "10"}}
+    ]
+  },
+  {
+    "name": "查看设备信息",
+    "desc": "获取型号、系统、电量、存储等信息",
+    "steps": [
+      {"tool": "info.sysinfo", "params": {}}
+    ]
+  },
+  {
+    "name": "截图保存到相册",
+    "desc": "截取当前屏幕并保存到 Pictures 目录",
+    "steps": [
+      {"tool": "sys.shell", "params": {"cmd": "screencap -p /sdcard/Pictures/Screenshot_$(date +%Y%m%d_%H%M%S).png && echo 截图已保存"}}
+    ]
+  },
+  {
+    "name": "查看当前前台应用",
+    "desc": "获取当前正在前台运行的应用包名",
+    "steps": [
+      {"tool": "sys.get_front", "params": {}}
+    ]
+  },
+  {
+    "name": "获取当前时间",
+    "desc": "输出当前日期和时间",
+    "steps": [
+      {"tool": "info.time", "params": {}}
+    ]
+  }
+]

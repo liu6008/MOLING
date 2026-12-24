@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand_primary">#4F6BFF</color>
+    <color name="brand_primary_dark">#3D56D8</color>
+    <color name="brand_purple">#7C4DFF</color>
+    <color name="brand_green">#00B894</color>
+    <color name="brand_orange">#FF9F43</color>
+    <color name="brand_red">#FF5A5F</color>
+    <color name="success">#00B894</color>
+    <color name="warning">#FF9F43</color>
+    <color name="error">#FF5A5F</color>
+    <color name="card_bg">#FFFFFF</color>
+    <color name="bg">#F7F7F8</color>
+    <color name="text_primary">#1A1C25</color>
+    <color name="text_secondary">#555A66</color>
+    <color name="divider">#F0F0F2</color>
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+
+    <color name="card_bg_dark">#1F2128</color>
+    <color name="bg_dark">#141519</color>
+    <color name="text_primary_dark">#ECEFF4</color>
+    <color name="text_secondary_dark">#8A8F9C</color>
+    <color name="divider_dark">#2A2D35</color>
+</resources>
