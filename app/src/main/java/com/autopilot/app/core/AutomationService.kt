@@ -210,26 +210,7 @@ class AutomationService : AccessibilityService() {
         fun takeScreenshotBitmap(): android.graphics.Bitmap? {
             val svc = instance ?: return null
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-            return try {
-                val latch = java.util.concurrent.CountDownLatch(1)
-                var bmp: android.graphics.Bitmap? = null
-                val mainExecutor = svc.mainExecutor
-                svc.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor,
-                    object : TakeScreenshotCallback {
-                        override fun onSuccess(result: ScreenshotResult) {
-                            try {
-                                val buffer = result.hardwareBuffer
-                                bmp = android.graphics.Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
-                                    ?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
-                                buffer.close()
-                            } catch (_: Exception) {}
-                            latch.countDown()
-                        }
-                        override fun onFailure(errorCode: Int) { latch.countDown() }
-                    })
-                latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
-                bmp
-            } catch (e: Exception) { null }
+            return ScreenshotApi30.capture(svc)
         }
     }
 
@@ -289,5 +270,31 @@ class AutomationService : AccessibilityService() {
     override fun onDestroy() {
         if (instance === this) instance = null
         super.onDestroy()
+    }
+}
+
+private object ScreenshotApi30 {
+    @androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.R)
+    fun capture(svc: AccessibilityService): android.graphics.Bitmap? {
+        return try {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            var bmp: android.graphics.Bitmap? = null
+            val mainExecutor = svc.mainExecutor
+            svc.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor,
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                        try {
+                            val buffer = result.hardwareBuffer
+                            bmp = android.graphics.Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                                ?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                            buffer.close()
+                        } catch (_: Exception) {}
+                        latch.countDown()
+                    }
+                    override fun onFailure(errorCode: Int) { latch.countDown() }
+                })
+            latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+            bmp
+        } catch (e: Exception) { null }
     }
 }

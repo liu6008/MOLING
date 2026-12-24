@@ -77,10 +77,9 @@ object TermuxBridge {
         waiters[id] = deferred
         val cb = Intent(ctx, TermuxResultReceiver::class.java)
             .putExtra(EXTRA_REQUEST_ID, id)
-        val pending = PendingIntent.getBroadcast(
-            ctx, id, cb,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-        )
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (android.os.Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        val pending = PendingIntent.getBroadcast(ctx, id, cb, pendingFlags)
         val intent = Intent().apply {
             setClassName(TERMUX_PKG, RUN_SERVICE)
             action = ACTION_RUN

@@ -26,7 +26,17 @@ object AllFilesAccess {
     }
 
     fun request(activity: Activity) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            if (ContextCompat.checkSelfPermission(
+                    activity, android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                activity.requestPermissions(
+                    arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 20003
+                )
+            }
+            return
+        }
         try {
             activity.startActivity(
                 Intent(
@@ -69,6 +79,10 @@ object AllFilesAccess {
     }
 
     fun guideText(ctx: Context): String =
-        "需要「所有文件访问权限」：设置 → 应用 → 特殊权限 → 所有文件访问权限 → MOLING。" +
-            "（Android 11+ 由系统 AppOps 管理，运行时权限弹窗和 pm grant 都无效）"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            "需要「所有文件访问权限」：设置 → 应用 → 特殊权限 → 所有文件访问权限 → MOLING。" +
+                "（Android 11+ 由系统 AppOps 管理，运行时权限弹窗和 pm grant 都无效）"
+        } else {
+            "需要「存储权限」：设置 → 应用 → MOLING → 权限 → 存储 选择“允许”。"
+        }
 }

@@ -17,18 +17,25 @@ MOLING 是一个本地优先的 Android AI 自动化助手。它通过用户主�
 - **本地记忆与提示词**：支持长期记忆、提示词模板、对话历史与配置导出。
 - **悬浮窗与状态栏**：展示工具执行状态、回合轮数、耗时、上下文占用等信息。
 
+## 系统兼容说明
+
+- 最低支持 Android 8.0（API 26），最高按 Android 13（API 33）目标编译。
+- Android 11 及以上：可通过无障碍服务截图；没有 Shizuku 时仍可截图。
+- Android 8.0 至 Android 10：无障碍截图接口不可用，截屏工具需要 Shizuku 授权后通过 `screencap` 完成；其他核心功能不受影响。
+- Android 8.0 至 Android 10 的存储权限使用传统 `WRITE_EXTERNAL_STORAGE` 授权；Android 11 及以上使用“所有文件访问权限”。
+
 ## 当前版本
 
-- 版本：`3.96`
-- versionCode：`179`
+- 版本：`3.97`
+- versionCode：`180`
 - 包名：`com.autopilot.app.mod`
-- 最低系统：Android 11（API 30）
+- 最低系统：Android 8.0（API 26）
 - 目标系统：Android 13（API 33）
 - 支持架构：`armeabi-v7a`、`arm64-v8a`、`x86`、`x86_64`
 
 ## 安装
 
-1. 从 [Releases](https://github.com/liu6008/MOLING/releases/latest) 下载最新的 `MOLING-v3.96.apk`。
+1. 从 [Releases](https://github.com/liu6008/MOLING/releases/latest) 下载最新的 `MOLING-v3.97.apk`。
 2. 核对 `SHA256SUMS.txt` 中的 SHA-256。
 3. 在 Android 设备上允许“安装未知应用”后安装。
 4. 首次启动阅读应用内免责声明与隐私说明，按需授予权限并配置自己的模型 API。
@@ -67,7 +74,7 @@ app/build/outputs/apk/release/app-release-unsigned.apk
 zipalign -f -p 4 app-release-unsigned.apk aligned.apk
 apksigner sign --ks your-release.keystore --ks-key-alias your-alias \
   --ks-pass pass:YOUR_PASSWORD --key-pass pass:YOUR_PASSWORD \
-  --min-sdk-version 30 --out MOLING-local.apk aligned.apk
+  --min-sdk-version 26 --out MOLING-local.apk aligned.apk
 ```
 
 ### 签名校验说明

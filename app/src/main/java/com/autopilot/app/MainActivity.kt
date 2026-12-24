@@ -157,6 +157,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         perms.add(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        if (android.os.Build.VERSION.SDK_INT <= 29) {
+            perms.add(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
 
         perms.add(android.Manifest.permission.CAMERA)
 
@@ -179,9 +182,11 @@ class MainActivity : AppCompatActivity() {
         perms.add(android.Manifest.permission.GET_ACCOUNTS)
         perms.add(android.Manifest.permission.ADD_VOICEMAIL)
         perms.add(android.Manifest.permission.CALL_PHONE)
-        if (android.os.Build.VERSION.SDK_INT >= 31) perms.add(android.Manifest.permission.READ_PHONE_NUMBERS)
+        if (android.os.Build.VERSION.SDK_INT >= 26) perms.add(android.Manifest.permission.READ_PHONE_NUMBERS)
         perms.add(android.Manifest.permission.BODY_SENSORS)
-        perms.add(android.Manifest.permission.ACTIVITY_RECOGNITION)
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            perms.add(android.Manifest.permission.ACTIVITY_RECOGNITION)
+        }
 
         val need = perms.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (need.isNotEmpty()) {
@@ -197,7 +202,9 @@ class MainActivity : AppCompatActivity() {
         val tips = mutableListOf<String>()
         if (!android.provider.Settings.canDrawOverlays(this)) tips.add("悬浮权限（手势录制用）")
 
-        if (!com.autopilot.app.util.AllFilesAccess.hasAccess(this)) tips.add("所有文件访问权限")
+        if (!com.autopilot.app.util.AllFilesAccess.hasAccess(this)) {
+            tips.add(if (android.os.Build.VERSION.SDK_INT >= 30) "所有文件访问权限" else "存储权限")
+        }
 
         try {
             val am = getSystemService(ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager

@@ -3,6 +3,7 @@ package com.autopilot.app.util
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import com.autopilot.app.BuildConfig
 import java.security.MessageDigest
 
@@ -15,9 +16,16 @@ object SignatureGuard {
         try {
             if ((ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) return false
             val pm = ctx.packageManager
-            val info = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-            val signers = info.signingInfo?.apkContentsSigners ?: return false
-            if (signers.isEmpty()) return false
+            val signers = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                info.signingInfo?.apkContentsSigners
+            } else {
+                @Suppress("DEPRECATION")
+                val info = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES)
+                @Suppress("DEPRECATION")
+                info.signatures
+            }
+            if (signers.isNullOrEmpty()) return false
             val md = MessageDigest.getInstance("SHA-256")
             return signers.any { sig ->
                 md.reset()

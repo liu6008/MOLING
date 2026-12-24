@@ -10,11 +10,11 @@ android {
     defaultConfig {
 
         applicationId "com.autopilot.app.mod"
-        minSdk 30
+        minSdk 26
         targetSdk 33
 
-        versionCode 179
-        versionName "3.96"
+        versionCode 180
+        versionName "3.97"
         multiDexEnabled true
     }
 

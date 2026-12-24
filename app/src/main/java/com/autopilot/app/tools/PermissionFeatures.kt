@@ -163,7 +163,11 @@ object PermissionFeatures {
         override val params = emptyList<ToolParam>()
 
         override suspend fun run(ctx: ToolContext, p: JSONObject): ToolResult = withContext(Dispatchers.IO) {
-            needPerm(ctx.app, Manifest.permission.READ_PHONE_STATE, "读取手机状态")?.let { return@withContext it }
+            if (!granted(ctx.app, Manifest.permission.READ_PHONE_STATE) &&
+                !granted(ctx.app, Manifest.permission.READ_PHONE_NUMBERS)
+            ) {
+                return@withContext ToolResult.fail("E_PERMISSION: 未授予「读取手机状态 / 本机号码」权限。请到 系统设置 → 应用 → MOLING → 权限 中开启后重试。")
+            }
             try {
                 val tm = ctx.app.getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager
                 @Suppress("DEPRECATION")
@@ -213,7 +217,7 @@ object PermissionFeatures {
         override suspend fun run(ctx: ToolContext, p: JSONObject): ToolResult = withContext(Dispatchers.Main) {
             try {
                 val action = when (p.optStr("panel", "wifi")) {
-                    "internet" -> Settings.Panel.ACTION_INTERNET_CONNECTIVITY
+                    "internet" -> if (Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_INTERNET_CONNECTIVITY else Settings.ACTION_WIFI_SETTINGS
                     "hotspot" -> Settings.ACTION_WIRELESS_SETTINGS
                     else -> Settings.ACTION_WIFI_SETTINGS
                 }
