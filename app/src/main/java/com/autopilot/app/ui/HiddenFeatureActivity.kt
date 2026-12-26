@@ -42,21 +42,38 @@ object HiddenFeatureGate {
 
 class HiddenFeatureActivity : AppCompatActivity() {
 
+    companion object {
+        private const val INITIAL_MESSAGE = "都说了别进来，里面真的什么也没有，除非你先把密码破解了。"
+    }
+
     private var wrongCount = 0
+    private var messageView: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent.getBooleanExtra("secret", false)) showSecretPage() else showPasswordPage()
     }
 
-    override fun onStop() {
-        super.onStop()
+    /** 每次离开隐藏功能页，本次停留的“生命”立即结束：错误次数与提示文案一起清零。 */
+    private fun resetWrongSession() {
         wrongCount = 0
-
+        try {
+            messageView?.text = INITIAL_MESSAGE
+        } catch (_: Exception) {}
         try {
             getSharedPreferences("hidden_feature", Context.MODE_PRIVATE)
                 .edit().remove("wrong_count").apply()
         } catch (_: Exception) {}
+    }
+
+    override fun onStop() {
+        resetWrongSession()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        resetWrongSession()
+        super.onDestroy()
     }
 
     private fun showSecretPage() {
@@ -86,13 +103,14 @@ class HiddenFeatureActivity : AppCompatActivity() {
 
         val message = Ui.text(
             ctx,
-            "都说了别进来，里面真的什么也没有，除非你先把密码破解了。",
+            INITIAL_MESSAGE,
             15,
             Ui.textColor(ctx, false)
         ).apply {
             setPadding(0, Ui.dp(ctx, 14), 0, Ui.dp(ctx, 24))
             setLineSpacing(Ui.dp(ctx, 4).toFloat(), 1f)
         }
+        messageView = message
         root.addView(message)
 
         val input = EditText(ctx).apply {

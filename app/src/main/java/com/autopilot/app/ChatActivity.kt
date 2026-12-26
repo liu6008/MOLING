@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -20,6 +22,7 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.Toast
 import android.widget.TextView
@@ -83,6 +86,11 @@ class ChatActivity : AppCompatActivity() {
     private var conversation: Conversation? = null
     private var sending = false
     private var deepThinkingEnabled = false
+    private var thinkEffort = "medium"
+    private var deepBar: LinearLayout? = null
+    private var deepBarMain: TextView? = null
+    private var deepBarDivider: View? = null
+    private var deepBarArrow: TextView? = null
     private var webSearchEnabled = false
     private var thinkingAnimRunnable: Runnable? = null
     private var thinkingView: View? = null
@@ -113,6 +121,7 @@ class ChatActivity : AppCompatActivity() {
             deepThinkingEnabled = getBoolean("chat_deep", false)
             webSearchEnabled = getBoolean("chat_web", false)
         }
+        thinkEffort = Store.getThinkEffort()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFFFFFFFF.toInt())
@@ -212,7 +221,7 @@ class ChatActivity : AppCompatActivity() {
         if (savedInstanceState == null) {
             mainHandler.postDelayed({
                 if (!isFinishing && !isDestroyed) {
-                    com.autopilot.app.ui.UpdateDialog.checkSilently(this)
+                    com.autopilot.app.ui.UpdateDialog.checkSilentlyOnce(this)
                 }
             }, 500)
         }
@@ -566,6 +575,85 @@ class ChatActivity : AppCompatActivity() {
         return tv
     }
 
+    private fun buildDeepThinkingBar(): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(dp(164), dp(30))
+        }
+        val main = TextView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 4f)
+            gravity = Gravity.CENTER
+            textSize = 12f
+            maxLines = 1
+            includeFontPadding = false
+            setOnClickListener {
+                deepThinkingEnabled = !deepThinkingEnabled
+                getSharedPreferences("autopilot_store", MODE_PRIVATE).edit()
+                    .putBoolean("chat_deep", deepThinkingEnabled).apply()
+                refreshDeepThinkingBar()
+            }
+        }
+        val divider = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(1), LinearLayout.LayoutParams.MATCH_PARENT).apply {
+                topMargin = dp(7)
+                bottomMargin = dp(7)
+            }
+            setBackgroundColor(0xFFFFFFFF.toInt())
+        }
+        val arrow = TextView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            gravity = Gravity.CENTER
+            text = "▲"
+            textSize = 10f
+            includeFontPadding = false
+            setPadding(0, 0, 0, 0)
+            setOnClickListener { showThinkEffortMenu(it) }
+        }
+        bar.addView(main)
+        bar.addView(divider)
+        bar.addView(arrow)
+        deepBar = bar
+        deepBarMain = main
+        deepBarDivider = divider
+        deepBarArrow = arrow
+        refreshDeepThinkingBar()
+        return bar
+    }
+
+    private fun refreshDeepThinkingBar() {
+        val on = deepThinkingEnabled
+        val bar = deepBar ?: return
+        bar.background = rounded(
+            if (on) 0xFF4D6BFE.toInt() else 0xFFF1F2F5.toInt(),
+            dp(16)
+        )
+        deepBarMain?.text = if (on) "🧠 深度思考 ✓" else "🧠 深度思考"
+        val fg = if (on) 0xFFFFFFFF.toInt() else 0xFF555A66.toInt()
+        deepBarMain?.setTextColor(fg)
+        deepBarArrow?.setTextColor(fg)
+        // 4/5 与 1/5 之间的白色竖分界线
+        deepBarDivider?.setBackgroundColor(0xFFFFFFFF.toInt())
+    }
+
+    private fun showThinkEffortMenu(anchor: View) {
+        val options = listOf(
+            "minimal" to "极低",
+            "low" to "低",
+            "medium" to "中",
+            "high" to "高",
+            "xhigh" to "极高"
+        )
+        val items = options.map { (value, label) ->
+            PopupItem(if (value == thinkEffort) "✓ $label" else "　$label") {
+                thinkEffort = value
+                Store.setThinkEffort(value)
+                toast("思考强度：$label")
+            }
+        }
+        showAnchoredPopup(anchor, items, title = "思考强度", alignEnd = false)
+    }
+
     private fun togglePause() {
         if (!AgentLoop.isRunning) { toast("当前没有执行中的任务"); return }
         if (AgentLoop.isPaused) {
@@ -609,10 +697,7 @@ class ChatActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(2), 0, dp(2), dp(8))
         }
-        pillRow.addView(makeSwitch("🧠 深度思考", deepThinkingEnabled) {
-            deepThinkingEnabled = it
-            getSharedPreferences("autopilot_store", MODE_PRIVATE).edit().putBoolean("chat_deep", it).apply()
-        })
+        pillRow.addView(buildDeepThinkingBar())
         pillRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(8), 1) })
         pillRow.addView(makeSwitch("🌐 联网搜索", webSearchEnabled) {
             webSearchEnabled = it
@@ -1361,7 +1446,7 @@ class ChatActivity : AppCompatActivity() {
         msgContainer.removeAllViews()
         val msgs = conversation?.messages ?: return
         if (msgs.isEmpty()) { showWelcome(); return }
-        for (m in msgs) {
+        for ((msgIndex, m) in msgs.withIndex()) {
 
             if (m.role == "tool") continue
             if (m.role == "assistant" && (m.content.startsWith("[思考]") || m.content.startsWith("[调用工具]"))) {
@@ -1380,7 +1465,7 @@ class ChatActivity : AppCompatActivity() {
 
             val display = if (shown.length > 20000)
                 shown.take(20000) + "\n…（内容过长，已截断）" else shown
-            addBubble(m.role, display, m.time)
+            addBubble(m.role, display, m.time, msgIndex, display)
         }
         scrollToBottom()
     }
@@ -1425,7 +1510,7 @@ class ChatActivity : AppCompatActivity() {
         }
     }
 
-    private fun addBubble(role: String, content: String, time: Long = 0L) {
+    private fun addBubble(role: String, content: String, time: Long = 0L, msgIndex: Int = -1, actionText: String = content) {
         val isUser = role == "user"
         val isDark = (resources.configuration.uiMode and
                 android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
@@ -1454,14 +1539,7 @@ class ChatActivity : AppCompatActivity() {
             )
             setMaxWidth(maxW)
 
-            if (!isUser) {
-                setOnLongClickListener {
-                    val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("AI 回复", content))
-                    toast("已复制")
-                    true
-                }
-            }
+            if (msgIndex >= 0) bindMessageActions(this, msgIndex, role, actionText)
         }
         if (isUser && time > 0) {
 
@@ -1483,6 +1561,286 @@ class ChatActivity : AppCompatActivity() {
         }
         msgContainer.addView(row)
         scrollToBottom()
+    }
+
+    private data class PopupItem(val label: String, val onClick: () -> Unit)
+
+    /**
+     * 统一的气泡锚定菜单：圆角、跟随被长按的消息/按钮定位，不使用屏幕中央固定框。
+     */
+    private fun showAnchoredPopup(
+        anchor: View,
+        items: List<PopupItem>,
+        title: String? = null,
+        alignEnd: Boolean = false
+    ) {
+        val isDark = (resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val bgColor = if (isDark) 0xFF2A2D35.toInt() else 0xFFFFFFFF.toInt()
+        val fgColor = if (isDark) 0xFFECEFF4.toInt() else 0xFF1A1C25.toInt()
+        val dividerColor = if (isDark) 0xFF3A3E48.toInt() else 0xFFE8E9ED.toInt()
+        val pressColor = if (isDark) 0xFF3A3E48.toInt() else 0xFFF1F2F5.toInt()
+        val popup = PopupWindow()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(bgColor, dp(16))
+            setPadding(0, dp(4), 0, dp(4))
+            minimumWidth = dp(156)
+            elevation = dp(8).toFloat()
+            clipToOutline = true
+        }
+        if (title != null) {
+            content.addView(TextView(this).apply {
+                text = title
+                textSize = 12f
+                setTextColor(0xFF8A8F9C.toInt())
+                setPadding(dp(16), dp(8), dp(16), dp(6))
+                gravity = Gravity.LEFT
+            })
+            content.addView(View(this).apply {
+                setBackgroundColor(dividerColor)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(1)
+                )
+            })
+        }
+        items.forEachIndexed { idx, item ->
+            val tv = TextView(this).apply {
+                text = item.label
+                textSize = 15f
+                setTextColor(fgColor)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                gravity = Gravity.LEFT
+                isSingleLine = true
+                includeFontPadding = false
+                background = android.graphics.drawable.StateListDrawable().apply {
+                    addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(pressColor))
+                    addState(android.util.StateSet.WILD_CARD, ColorDrawable(Color.TRANSPARENT))
+                }
+                setOnClickListener {
+                    try { popup.dismiss() } catch (_: Exception) {}
+                    item.onClick()
+                }
+            }
+            content.addView(tv, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            if (idx != items.lastIndex) {
+                content.addView(View(this).apply {
+                    setBackgroundColor(dividerColor)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(1)
+                    ).apply { setMargins(dp(12), 0, dp(12), 0) }
+                })
+            }
+        }
+        content.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val pw = content.measuredWidth.coerceAtLeast(dp(156))
+        val ph = content.measuredHeight.coerceAtLeast(dp(40))
+        popup.contentView = content
+        popup.width = pw
+        popup.height = ViewGroup.LayoutParams.WRAP_CONTENT
+        popup.isOutsideTouchable = true
+        popup.isFocusable = true
+        popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.elevation = dp(8).toFloat()
+
+        val loc = IntArray(2)
+        anchor.getLocationOnScreen(loc)
+        val dm = resources.displayMetrics
+        val xoff = if (alignEnd) anchor.width - pw else 0
+        val spaceBelow = dm.heightPixels - (loc[1] + anchor.height)
+        val yoff = if (spaceBelow >= ph + dp(10)) dp(4) else -(anchor.height + ph + dp(4))
+        try {
+            popup.showAsDropDown(anchor, xoff, yoff)
+        } catch (_: Exception) {
+            popup.showAsDropDown(anchor, xoff, dp(4))
+        }
+    }
+
+    private fun bindMessageActions(bubble: TextView, msgIndex: Int, role: String, text: String) {
+        if (msgIndex < 0 || (role != "user" && role != "assistant")) return
+        bubble.setOnLongClickListener {
+            if (AgentLoop.isRunning || sending) {
+                toast("正在回复中，请稍候再操作")
+                return@setOnLongClickListener true
+            }
+            showMessageMenu(bubble, role, msgIndex, text)
+            true
+        }
+    }
+
+    private fun showMessageMenu(anchor: View, role: String, msgIndex: Int, text: String) {
+        val items = if (role == "user") listOf(
+            PopupItem("复制") { copyMessageToClipboard("用户消息", text) },
+            PopupItem("选择文本") { enableTextSelection(anchor) },
+            PopupItem("修改") { showEditUserDialog(msgIndex) }
+        ) else listOf(
+            PopupItem("复制") { copyMessageToClipboard("AI 回复", text) },
+            PopupItem("选择文本") { enableTextSelection(anchor) },
+            PopupItem("重新生成") { regenerateAssistant(msgIndex) },
+            PopupItem("朗读") { speakMessage(text) }
+        )
+        showAnchoredPopup(anchor, items, alignEnd = role == "user")
+    }
+
+    private fun copyMessageToClipboard(label: String, text: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        toast("已复制")
+    }
+
+    private fun enableTextSelection(view: View?) {
+        val tv = view as? TextView ?: return
+        tv.setTextIsSelectable(true)
+        tv.isFocusable = true
+        tv.isFocusableInTouchMode = true
+        tv.requestFocus()
+        try {
+            android.text.Selection.setSelection(tv.text as android.text.Spannable, 0, tv.text.length)
+        } catch (_: Exception) {}
+        // 之后长按交给 TextView 原生文本选择菜单处理
+        tv.setOnLongClickListener { false }
+        toast("已进入文本选择模式，可拖动选择并复制")
+    }
+
+    private fun extractAttachments(raw: String): String {
+        if (!raw.contains("<attachment ")) return ""
+        val re = Regex("<attachment name=\"[^\"]*\">[\\s\\S]*?</attachment>")
+        return re.findAll(raw).joinToString("\n\n") { it.value }
+    }
+
+    private fun showEditUserDialog(msgIndex: Int) {
+        val conv = conversation ?: return
+        val msg = conv.messages.getOrNull(msgIndex) ?: return
+        if (msg.role != "user") return
+        val display = stripAttachments(msg.content)
+        val edit = EditText(this).apply {
+            setText(display)
+            setSelection(text.length)
+            textSize = 15f
+            minLines = 3
+            maxLines = 8
+            gravity = Gravity.TOP or Gravity.START
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val wrap = FrameLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(edit, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("修改消息")
+            .setView(wrap)
+            .setNegativeButton("取消", null)
+            .setNeutralButton("撤回此条", null)
+            .setPositiveButton("保存并重发", null)
+            .create()
+        dialog.setOnShowListener {
+            try { dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setTextColor(0xFFD94841.toInt()) } catch (_: Exception) {}
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                dialog.dismiss()
+                withdrawFromUser(msgIndex)
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val newText = edit.text.toString().trim()
+                if (newText.isEmpty()) {
+                    toast("内容不能为空")
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                val attachments = extractAttachments(msg.content)
+                val newRaw = if (attachments.isBlank()) newText else "$attachments\n\n$newText"
+                restartFromUser(msgIndex, newRaw, stripAttachments(newRaw))
+            }
+        }
+        dialog.show()
+        try {
+            dialog.window?.setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                    android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+            )
+        } catch (_: Exception) {}
+        edit.requestFocus()
+    }
+
+    /** 从指定的用户消息开始截断后续所有内容，并以新的文本重新发送/生成。 */
+    private fun restartFromUser(index: Int, replacementRaw: String? = null, replacementShow: String? = null) {
+        if (AgentLoop.isRunning || sending) { toast("正在回复中，请稍候再操作"); return }
+        val conv = conversation ?: return
+        if (index !in conv.messages.indices) return
+        val target = conv.messages[index]
+        if (target.role != "user") return
+        val raw = replacementRaw ?: target.content
+        val show = replacementShow ?: stripAttachments(raw)
+        while (conv.messages.size > index) conv.messages.removeAt(conv.messages.size - 1)
+        conversation = conv
+        saveConversation()
+        renderMessages()
+        updateHeader()
+        doSend(show, presetRaw = raw, presetShow = show, usePending = false)
+    }
+
+    /** 撤回某条用户消息，并按因果关系把这条消息之后的所有回复/工具记录一并删除。 */
+    private fun withdrawFromUser(index: Int) {
+        if (AgentLoop.isRunning || sending) { toast("正在回复中，请稍候再操作"); return }
+        val conv = conversation ?: return
+        if (index !in conv.messages.indices || conv.messages[index].role != "user") return
+        while (conv.messages.size > index) conv.messages.removeAt(conv.messages.size - 1)
+        if (conv.messages.isEmpty()) conv.title = "新对话"
+        conversation = conv
+        saveConversation()
+        renderMessages()
+        updateHeader()
+        toast("已撤回该消息及后续内容")
+    }
+
+    /** 重新生成某条 AI 消息：删除它及之后内容，从对应的用户消息重新开始。 */
+    private fun regenerateAssistant(index: Int) {
+        if (AgentLoop.isRunning || sending) { toast("正在回复中，请稍候再操作"); return }
+        val conv = conversation ?: return
+        var u = index.coerceAtMost(conv.messages.size - 1)
+        if (u !in conv.messages.indices) return
+        while (u >= 0 && conv.messages[u].role != "user") u--
+        if (u < 0) { toast("找不到对应的用户消息，无法重新生成"); return }
+        restartFromUser(u)
+    }
+
+    /** 朗读一条 AI 回复：优先用用户配置的 TTS；未配置/未授权时回退微软 Edge 默认女声。 */
+    private fun speakMessage(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        val ctx = applicationContext
+        val stored = try { com.autopilot.app.tts.TtsStore.provider(ctx) } catch (_: Exception) { "edge" }
+        val key = try { com.autopilot.app.tts.TtsStore.apiKey(ctx, stored) } catch (_: Exception) { "" }
+        val useProvider = if (stored.isBlank() || stored == "edge" || key.isNotBlank()) stored.ifBlank { "edge" } else "edge"
+        val edgeVoice = try { com.autopilot.app.tts.TtsStore.voice(ctx, "edge") } catch (_: Exception) { "" }
+        val voice = if (useProvider == "edge") edgeVoice.ifBlank { "zh-CN-XiaoxiaoNeural" } else null
+        val style = if (useProvider == stored) {
+            try { com.autopilot.app.tts.TtsStore.style(ctx, useProvider).ifBlank { null } } catch (_: Exception) { null }
+        } else null
+        try { com.autopilot.app.tts.TtsPlayer.stop() } catch (_: Exception) {}
+        toast("正在朗读…")
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                try {
+                    com.autopilot.app.tts.TtsEngine.speak(
+                        ctx, t.take(4000), voice, style,
+                        providerOverride = useProvider,
+                        ignoreEnabled = true,
+                        forcePlay = true
+                    )
+                } catch (e: Exception) {
+                    "朗读失败：${e.message}"
+                }
+            }
+            if (!r.startsWith("已合成")) toast(r)
+        }
     }
 
     private fun addStreamBubble(initial: String): TextView {
@@ -1572,10 +1930,15 @@ class ChatActivity : AppCompatActivity() {
         doSend(text)
     }
 
-    private fun doSend(text: String) {
+    private fun doSend(
+        text: String,
+        presetRaw: String? = null,
+        presetShow: String? = null,
+        usePending: Boolean = true
+    ) {
         val cfg = currentModel
         if (cfg == null) { pickModelIfNeeded(); return }
-        val imgB64s = pendingImages.map { it.b64 }
+        val imgB64s = if (usePending) pendingImages.map { it.b64 } else emptyList()
 
         run {
             val disk = ChatStore.loadActive(this)
@@ -1605,17 +1968,17 @@ class ChatActivity : AppCompatActivity() {
             )
         }
 
-        val fileBlock = buildAttachmentBlock()
-        val fullInput = when {
+        val fileBlock = if (usePending) buildAttachmentBlock() else ""
+        val fullInput = if (presetRaw != null) presetRaw else when {
             fileBlock.isBlank() -> text
             text.isBlank() -> fileBlock
             else -> "$fileBlock\n\n$text"
         }
-        val labels = ArrayList<String>().also {
+        val labels = if (usePending) ArrayList<String>().also {
             if (imgB64s.isNotEmpty()) it.add(if (imgB64s.size == 1) "[图片]" else "[${imgB64s.size}张图片]")
             if (pendingFiles.isNotEmpty()) it.add("[${pendingFiles.size}个文件]")
-        }.joinToString(" ")
-        val showText = when {
+        }.joinToString(" ") else ""
+        val showText = presetShow ?: when {
             text.isBlank() && labels.isNotBlank() -> labels
             labels.isBlank() -> text
             else -> "$text $labels"
@@ -1626,14 +1989,16 @@ class ChatActivity : AppCompatActivity() {
             msgContainer.removeAllViews()
         }
         val nowMs = System.currentTimeMillis()
-        conv.messages.add(ChatMsg("user", if (fileBlock.isBlank()) showText else "$fileBlock\n\n$showText", time = nowMs))
-        addBubble("user", showText, nowMs)
-        input.text.clear()
-
-        pendingImages.clear()
-        pendingFiles.clear()
-        pendingImageRow?.removeAllViews()
-        pendingImageScroll?.visibility = View.GONE
+        val storedContent = presetRaw ?: if (fileBlock.isBlank()) showText else "$fileBlock\n\n$showText"
+        conv.messages.add(ChatMsg("user", storedContent, time = nowMs))
+        addBubble("user", showText, nowMs, conv.messages.lastIndex, showText)
+        if (usePending) {
+            input.text.clear()
+            pendingImages.clear()
+            pendingFiles.clear()
+            pendingImageRow?.removeAllViews()
+            pendingImageScroll?.visibility = View.GONE
+        }
         refreshSendState()
         sending = true
         saveConversation()
@@ -1653,6 +2018,7 @@ class ChatActivity : AppCompatActivity() {
                 model = cfg,
                 ctx = this@ChatActivity,
                 deepThinking = deepThinkingEnabled,
+                reasoningEffort = thinkEffort,
                 webSearch = webSearchEnabled,
                 userImageB64s = imgB64s,
                 callback = object : AgentLoop.AgentCallback {
@@ -1783,6 +2149,7 @@ class ChatActivity : AppCompatActivity() {
                         compressing = false
 
                         val finalText = aiContent.toString()
+                        val finalBubble = currentAiBubble
 
                         conversation = ChatStore.loadActive(this@ChatActivity)
                         conv = conversation ?: conv
@@ -1791,8 +2158,12 @@ class ChatActivity : AppCompatActivity() {
                             pendingHistory.clear()
                         }
                         val lastMsg = conv.messages.lastOrNull()
+                        var finalMsgIndex = -1
                         if (finalText.isNotBlank() && !(lastMsg?.role == "assistant" && lastMsg.content == finalText)) {
                             conv.messages.add(ChatMsg("assistant", finalText))
+                            finalMsgIndex = conv.messages.lastIndex
+                        } else if (lastMsg?.role == "assistant" && lastMsg.content == finalText) {
+                            finalMsgIndex = conv.messages.lastIndex
                         }
 
                         currentAiBubble = null
@@ -1804,6 +2175,10 @@ class ChatActivity : AppCompatActivity() {
                         hiddenToolLines.clear()
                         btnPause.visibility = View.GONE
                         saveConversation()
+                        // 刚流式输出的消息也要支持长按菜单（复制/选文本/重新生成/朗读）
+                        if (finalBubble != null && finalMsgIndex >= 0 && finalText.isNotBlank()) {
+                            bindMessageActions(finalBubble, finalMsgIndex, "assistant", finalText)
+                        }
                     }
                 }
             )

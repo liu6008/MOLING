@@ -49,7 +49,7 @@ class TestLabActivity : AppCompatActivity() {
         val lazySw = Switch(this).apply { isChecked = Store.isLazyTools() }
         lazySw.setOnCheckedChangeListener { _, b -> Store.setLazyTools(b) }
         funcCard.addView(switchRowWithDesc("工具按需加载（Tool Search）",
-            "开启后模型初始只看到 5 个核心工具和检索入口，需要其他能力时调用 tool__search，命中后只注入最相关的 3-5 个完整工具定义；已加载工具本次对话可复用。这样比全量注入省大量 token，也比旧版“发 133 个空壳”更彻底。切换后对下一条消息生效。",
+            "默认开启。开启后模型初始只看到 6 个核心工具和检索入口，需要其他能力时调用 tool__search，命中后只注入最相关的 3-5 个完整工具定义；已加载工具本次对话可复用。这样比全量注入省大量 token，也比旧版“发空壳工具”更彻底。切换后对下一条消息生效。",
             lazySw))
         box.addView(funcCard)
 

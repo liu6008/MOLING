@@ -63,6 +63,62 @@ object UpdateManager {
     fun currentVersionName(): String = BuildConfig.VERSION_NAME
     fun currentVersionCode(): Int = BuildConfig.VERSION_CODE
 
+    private fun updateDir(ctx: Context): File =
+        File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "update")
+
+    /**
+     * 静默清理更新下载目录里的旧安装包：
+     * - 删除所有未完成的 .part 临时文件；
+     * - 删除版本号 <= 当前版本的 .apk（含升级后残留的“上一版安装包”）；
+     * - 仅保留版本号比当前更高的 .apk（可能尚未安装的新版本）；
+     * - 清理已不存在的待安装路径记录。
+     * 不弹任何提示，失败也完全吞掉，不影响启动。
+     */
+    fun cleanupOldPackages(ctx: Context) {
+        try {
+            val dir = updateDir(ctx.applicationContext)
+            if (dir.exists() && dir.isDirectory) {
+                val current = BuildConfig.VERSION_NAME
+                val versionRe = Regex("^MOLING_v(.+)\\.apk$", RegexOption.IGNORE_CASE)
+                dir.listFiles()?.forEach { f ->
+                    if (!f.isFile) return@forEach
+                    try {
+                        val name = f.name
+                        when {
+                            name.endsWith(".part", ignoreCase = true) -> f.delete()
+                            name.endsWith(".apk", ignoreCase = true) -> {
+                                val v = versionRe.find(name)?.groupValues?.getOrNull(1)?.trim()
+                                val keepForFuture = v != null && compareVersion(v, current) > 0
+                                if (!keepForFuture) f.delete()
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Exception) {}
+        try {
+            val prefs = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val pending = prefs.getString(KEY_PENDING_APK, null)
+            if (!pending.isNullOrBlank() && !File(pending).exists()) {
+                prefs.edit().remove(KEY_PENDING_APK).apply()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun compareVersion(a: String, b: String): Int {
+        fun parts(s: String): List<Int> =
+            s.split(Regex("[._-]")).mapNotNull { it.toIntOrNull() }
+        val pa = parts(a)
+        val pb = parts(b)
+        val n = maxOf(pa.size, pb.size)
+        for (i in 0 until n) {
+            val x = pa.getOrElse(i) { 0 }
+            val y = pb.getOrElse(i) { 0 }
+            if (x != y) return x.compareTo(y)
+        }
+        return 0
+    }
+
     fun checkForUpdate(callback: (UpdateInfo?, String?) -> Unit) {
         val req = Request.Builder()
             .url(UPDATE_URL + "?t=" + System.currentTimeMillis())

@@ -21,6 +21,8 @@ object Store {
     private const val K_DISABLED_TOOLS = "testlab_disabled_tools"
     private const val K_LAZY_TOOLS = "testlab_lazy_tools"
     private const val K_TOOL_SEARCH = "tool_search_v2"
+    private const val K_LAZY_DEFAULT_V398 = "lazy_default_on_v398"
+    private const val K_THINK_EFFORT = "chat_think_effort"
     private const val K_PLUGIN_LAZY = "plugin_center_lazy"
     private const val K_CHAT_ONLY = "testlab_chat_only"
     private const val K_CHAT_ONLY_PROMPT = "testlab_chat_only_prompt"
@@ -64,6 +66,16 @@ object Store {
 
     fun init(ctx: Context) {
         sp = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // v3.98：工具按需加载改为默认开启；对老版本明确关过的用户做一次性迁移，之后仍可在实验室里手动关闭
+        try {
+            if (!sp.getBoolean(K_LAZY_DEFAULT_V398, false)) {
+                sp.edit()
+                    .putBoolean(K_TOOL_SEARCH, true)
+                    .putBoolean(K_LAZY_TOOLS, true)
+                    .putBoolean(K_LAZY_DEFAULT_V398, true)
+                    .apply()
+            }
+        } catch (_: Exception) {}
     }
 
     fun newId(): String = UUID.randomUUID().toString().replace("-", "").substring(0, 12)
@@ -317,6 +329,24 @@ object Store {
         return sp.getBoolean(K_LAZY_TOOLS, true)
     }
     fun setLazyTools(enabled: Boolean) = sp.edit().putBoolean(K_TOOL_SEARCH, enabled).apply()
+
+    /** 思考强度：minimal / low / medium / high / xhigh，默认 medium；与深度思考开关相互独立。 */
+    fun getThinkEffort(): String {
+        val v = sp.getString(K_THINK_EFFORT, "medium") ?: "medium"
+        return if (v in setOf("minimal", "low", "medium", "high", "xhigh")) v else "medium"
+    }
+    fun setThinkEffort(v: String) {
+        val safe = if (v in setOf("minimal", "low", "medium", "high", "xhigh")) v else "medium"
+        sp.edit().putString(K_THINK_EFFORT, safe).apply()
+    }
+    fun thinkEffortLabel(v: String = getThinkEffort()): String = when (v) {
+        "minimal" -> "极低"
+        "low" -> "低"
+        "medium" -> "中"
+        "high" -> "高"
+        "xhigh" -> "极高"
+        else -> "中"
+    }
 
     fun isPluginLazy(): Boolean = sp.getBoolean(K_PLUGIN_LAZY, false)
     fun setPluginLazy(enabled: Boolean) = sp.edit().putBoolean(K_PLUGIN_LAZY, enabled).apply()

@@ -61,6 +61,12 @@ class MainActivity : AppCompatActivity() {
                 prefs.edit().putBoolean("guided", true).apply()
                 showFirstRunGuide()
             }
+
+            if (savedInstanceState == null) {
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    if (!isFinishing && !isDestroyed) com.autopilot.app.ui.UpdateDialog.checkSilentlyOnce(this)
+                }, 500)
+            }
         } catch (e: Exception) {
             showCrash("启动失败: ${e.message}\n${e.stackTraceToString()}")
         }

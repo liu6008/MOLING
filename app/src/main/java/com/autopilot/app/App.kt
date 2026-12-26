@@ -69,6 +69,11 @@ class App : Application() {
         try { Store.init(this); com.autopilot.app.core.AppLogger.log("App","Store.init 完成") } catch (e: Exception) { logInitError("Store.init", e) }
 
         try {
+            com.autopilot.app.core.UpdateManager.cleanupOldPackages(this)
+            com.autopilot.app.core.AppLogger.log("App", "启动静默清理旧更新包完成")
+        } catch (_: Exception) {}
+
+        try {
             com.autopilot.app.ui.SearchApiStore.syncToSkill(this)
             com.autopilot.app.tts.TtsStore.syncToSkill(this)
             com.autopilot.app.core.AppLogger.log("App", "技能配置迁移检查完成")

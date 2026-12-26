@@ -105,12 +105,15 @@ object PromptManager {
             perms.add("无障碍服务（未开启，无法模拟界面操作）")
         }
 
-        val termuxOk = com.autopilot.app.core.TermuxBridge.isInstalled(ctx) &&
-            com.autopilot.app.core.TermuxBridge.hasPermission(ctx)
-        perms.add("Termux：" + com.autopilot.app.core.TermuxBridge.statusText(ctx))
+        val termuxState = com.autopilot.app.core.AppRuntimeStatus.termux(ctx)
+        val mtState = com.autopilot.app.core.AppRuntimeStatus.mt(ctx)
+        val termuxOk = termuxState.installed && termuxState.authorized
+        perms.addAll(com.autopilot.app.core.AppRuntimeStatus.promptLines(ctx))
         if (termuxOk) {
-            capabilities.add("Termux：可在 Termux 内执行 pkg/apt、python、git、ssh、ffmpeg 等命令（termux.run）")
+            capabilities.add("Termux：可在 Termux 内执行 pkg/apt、python、git、ssh、ffmpeg 等命令（termux.run）；" +
+                "当前运行状态：${termuxState.label}")
         }
+        capabilities.add("MT 管理器：${mtState.label}（mt.status 可查看详细状态）")
         perms.add("网络请求（可 HTTP GET/POST、下载文件）")
         perms.add("文件读写（可读写 /sdcard 等存储）")
         capabilities.add("网络请求：可获取网页内容、下载文件")
@@ -261,7 +264,7 @@ ${com.autopilot.app.data.MemoryStore.digest(ctx)}
     fun buildToolSchema(t: Tool): JSONObject {
         val fn = JSONObject()
         fn.put("name", encodeToolId(t.id))
-        fn.put("description", t.desc)
+        fn.put("description", com.autopilot.app.core.AppRuntimeStatus.decorateToolDesc(t.id, t.desc))
         val props = JSONObject()
         val required = JSONArray()
         for (p in t.params) {
@@ -290,7 +293,7 @@ ${com.autopilot.app.data.MemoryStore.digest(ctx)}
     private fun buildToolShell(t: Tool): JSONObject {
         val fn = JSONObject()
         fn.put("name", encodeToolId(t.id))
-        fn.put("description", t.name)
+        fn.put("description", com.autopilot.app.core.AppRuntimeStatus.decorateToolName(t.id, t.name))
         val params = JSONObject()
         params.put("type", "object")
         params.put("properties", JSONObject())

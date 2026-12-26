@@ -18,7 +18,9 @@ object TermuxTools {
         override val params = emptyList<ToolParam>()
 
         override suspend fun run(ctx: ToolContext, p: JSONObject): ToolResult {
-            val text = TermuxBridge.statusText(ctx.app)
+            val st = com.autopilot.app.core.AppRuntimeStatus.termux(ctx.app)
+            val text = com.autopilot.app.core.AppRuntimeStatus.describe("Termux", st) +
+                    "\n" + TermuxBridge.statusText(ctx.app).removePrefix("Termux：")
             return ToolResult.ok(text + "\n前置条件：Termux 侧 ~/.termux/termux.properties 需要 allow-external-apps=true，并执行 termux-reload-settings。")
         }
     }

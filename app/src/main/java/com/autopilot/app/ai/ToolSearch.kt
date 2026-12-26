@@ -68,10 +68,12 @@ object ToolSearch {
             p.key + if (p.required) "(必填)" else ""
         }
         val group = ToolTaxonomy.fullName(tool)
+        val displayName = com.autopilot.app.core.AppRuntimeStatus.decorateToolName(tool.id, tool.name)
+        val displayDesc = com.autopilot.app.core.AppRuntimeStatus.decorateToolDesc(tool.id, tool.desc)
         return if (ps.isBlank()) {
-            "- [$group] ${PromptManager.encodeToolId(tool.id)} ${tool.name}：${tool.desc}（无参数）"
+            "- [$group] ${PromptManager.encodeToolId(tool.id)} $displayName：$displayDesc（无参数）"
         } else {
-            "- [$group] ${PromptManager.encodeToolId(tool.id)} ${tool.name}：${tool.desc}（参数：$ps）"
+            "- [$group] ${PromptManager.encodeToolId(tool.id)} $displayName：$displayDesc（参数：$ps）"
         }
     }
 

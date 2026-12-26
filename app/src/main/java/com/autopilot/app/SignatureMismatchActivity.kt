@@ -93,16 +93,28 @@ class SignatureMismatchActivity : Activity() {
         ).apply { topMargin = dp(12) })
 
         card.addView(TextView(this).apply {
-            text = "官方官网：https://moapp390.surge.sh/"
+            text = "官方官网：${com.autopilot.app.core.OfficialLinks.WEBSITE}"
             setTextColor(0xFF7CB7FF.toInt())
             textSize = 14f
             gravity = Gravity.CENTER
             paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
-            setOnClickListener { openOfficialSite() }
+            setOnClickListener { openUrl(com.autopilot.app.core.OfficialLinks.WEBSITE) }
         }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(10) })
+
+        card.addView(TextView(this).apply {
+            text = "开源地址：${com.autopilot.app.core.OfficialLinks.SOURCE}"
+            setTextColor(0xFF7CB7FF.toInt())
+            textSize = 14f
+            gravity = Gravity.CENTER
+            paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+            setOnClickListener { openUrl(com.autopilot.app.core.OfficialLinks.SOURCE) }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) })
 
         card.addView(Button(this).apply {
             text = "确定"
@@ -126,15 +138,15 @@ class SignatureMismatchActivity : Activity() {
         return root
     }
 
-    private fun openOfficialSite() {
+    private fun openUrl(url: String) {
         try {
             startActivity(android.content.Intent(
                 android.content.Intent.ACTION_VIEW,
-                android.net.Uri.parse("https://moapp390.surge.sh/")
+                android.net.Uri.parse(url)
             ))
         } catch (_: Throwable) {
             try {
-                android.widget.Toast.makeText(this, "没有可用的浏览器，请手动访问 https://moapp390.surge.sh/", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(this, "没有可用的浏览器，请手动访问 $url", android.widget.Toast.LENGTH_LONG).show()
             } catch (_: Throwable) {}
         }
     }

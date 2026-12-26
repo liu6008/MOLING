@@ -399,6 +399,7 @@ object AgentLoop {
         ctx: Context,
         callback: AgentCallback,
         deepThinking: Boolean = false,
+        reasoningEffort: String = "medium",
         webSearch: Boolean = false,
         userImageB64: String? = null,
         userImageB64s: List<String> = emptyList()
@@ -476,7 +477,9 @@ object AgentLoop {
             sysPrompt += "\n\n【联网模式已开启】你可以使用 web__search 工具搜索网页获取最新信息，也可以用 net__get 获取指定网页内容。需要实时信息（天气、新闻、价格等）时主动搜索。"
         }
         if (deepThinking) {
-            sysPrompt += "\n\n【深度思考已开启】请仔细分析问题，分步推理，不要急于下结论。"
+            val effortLabel = com.autopilot.app.data.Store.thinkEffortLabel(reasoningEffort)
+            sysPrompt += "\n\n【深度思考已开启 · 思考强度：${effortLabel}】请仔细分析问题，分步推理，不要急于下结论；" +
+                "思考强度为极低/低时尽量简洁，为高/极高时进行更全面、更深入的分析。"
         }
 
         if (com.autopilot.app.data.Store.jsEngineAuto()) {
@@ -600,6 +603,7 @@ object AgentLoop {
                     LlmClient.chatStream(
                         model, messages, tools,
                         deepThinking = deepThinking,
+                        reasoningEffort = reasoningEffort,
                         onDelta = { delta ->
                             callback.onDelta(delta)
                         },
@@ -632,7 +636,9 @@ object AgentLoop {
                         messages.add(LlmClient.Msg("user", "继续，从断点接着写，不要重复上文，不要重新开头，不要加说明。"))
                         lastResp = try {
                             LlmClient.chatStream(
-                                model, messages, tools, deepThinking,
+                                model, messages, tools,
+                                deepThinking = deepThinking,
+                                reasoningEffort = reasoningEffort,
                                 onDelta = { delta ->
                                     callback.onDelta(delta)
                                 },
@@ -733,7 +739,9 @@ object AgentLoop {
                                 if (okCount > 0 && bonus.isNotEmpty()) {
                                     sb.append("【附赠·与加载工具绑定的配套工具（已一并注入完整 Schema，可直接调用）】\n")
                                     bonus.forEach { id -> pool.firstOrNull { it.id == id }?.let { c ->
-                                        sb.append("- ${PromptManager.encodeToolId(c.id)} ${c.name}：${c.desc}\n") } }
+                                        sb.append("- ${PromptManager.encodeToolId(c.id)} ${
+                                            com.autopilot.app.core.AppRuntimeStatus.decorateToolName(c.id, c.name)
+                                        }：${com.autopilot.app.core.AppRuntimeStatus.decorateToolDesc(c.id, c.desc)}\n") } }
                                 }
                                 if (okCount > 0) {
                                     com.autopilot.app.data.Store.rememberLoadedTools(sessionId, loadedTools)

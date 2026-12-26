@@ -20,6 +20,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 object UpdateDialog {
 
+    @Volatile
+    private var launchCheckStarted = false
+
+    /** 每次应用进程启动后只自动检查一次，完全静默；有新版才弹窗。 */
+    fun checkSilentlyOnce(activity: Activity) {
+        if (launchCheckStarted) return
+        launchCheckStarted = true
+        checkSilently(activity)
+    }
+
     fun checkSilently(activity: Activity) {
         if (!alive(activity)) return
         UpdateManager.checkForUpdate { info, _ ->

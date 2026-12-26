@@ -176,6 +176,7 @@ object ToolRegistry {
         DeviceTools.registerAll()
         PermissionFeatures.registerAll()
         TermuxTools.registerAll()
+        ManagerTools.registerAll()
         OcrTool.register()
         AgentTools.registerAll()
         GroupTools.registerAll()

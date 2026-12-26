@@ -16,7 +16,9 @@ object TtsEngine {
         pitch: Int = 0,
         rate: Int = 0,
         volume: Int = 0,
-        providerOverride: String? = null
+        providerOverride: String? = null,
+        ignoreEnabled: Boolean = false,
+        forcePlay: Boolean = false
     ): String {
 
         val t = text.trim()
@@ -24,7 +26,7 @@ object TtsEngine {
         if (t.startsWith("[思考]") || t.startsWith("【思考】") || t.startsWith("<think>")) {
             return "拒绝：不允许朗读深度思考内容，只朗读最终回复。"
         }
-        if (!TtsStore.enabled(ctx)) return "语音合成总开关已关闭。"
+        if (!ignoreEnabled && !TtsStore.enabled(ctx)) return "语音合成总开关已关闭。"
 
         val provider = providerOverride?.trim()?.lowercase()
             ?.takeIf { it in setOf("mimo", "openai", "edge", "deepseek") }
@@ -55,7 +57,8 @@ object TtsEngine {
             AppLogger.log("Tts", "合成异常: ${e.message}")
             return "合成失败：${e.message}"
         }
-        if (TtsStore.autoPlay(ctx)) TtsPlayer.play(ctx, file)
+        val shouldPlay = forcePlay || TtsStore.autoPlay(ctx)
+        if (shouldPlay) TtsPlayer.play(ctx, file)
 
         val providerName = when (provider) {
             "edge" -> "微软 Edge（免费）"
@@ -66,7 +69,7 @@ object TtsEngine {
         }
         val voiceShow = effVoice.ifBlank { "默认音色" }
         val modelShow = TtsStore.model(ctx, provider).ifBlank { "服务商默认" }
-        return "已合成并${if (TtsStore.autoPlay(ctx)) "自动播放" else "保存"}: ${file.absolutePath}" +
+        return "已合成并${if (shouldPlay) "自动播放" else "保存"}: ${file.absolutePath}" +
                 "（服务商=$providerName，音色=$voiceShow，模型=$modelShow，格式=$format）"
     }
 

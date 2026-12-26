@@ -227,7 +227,9 @@ class SettingsFragment : Fragment() {
         SettingEntry("使用手册", "帮助与关于", "手册 教程 说明 怎么用", { openPage(ctx, "help", "帮助与关于") }),
         SettingEntry("隐私与合规", "帮助与关于", "隐私 数据 合规 安全", { openPage(ctx, "help", "帮助与关于") }),
         SettingEntry("无线调试 (ADB) 引导", "帮助与关于", "adb 无线调试 shizuku 引导", { openPage(ctx, "help", "帮助与关于") }),
-        SettingEntry("检查更新", "帮助与关于", "更新 升级 新版本 版本 检查 update", { UpdateDialog.checkAndShow(requireActivity()) })
+        SettingEntry("检查更新", "帮助与关于", "更新 升级 新版本 版本 检查 update", { UpdateDialog.checkAndShow(requireActivity()) }),
+        SettingEntry("官网首页", "帮助与关于", "官网 网站 官网首页 website", { openInBrowser(requireContext(), com.autopilot.app.core.OfficialLinks.WEBSITE) }),
+        SettingEntry("开源地址", "帮助与关于", "开源 源码 github 仓库 代码 source", { openInBrowser(requireContext(), com.autopilot.app.core.OfficialLinks.SOURCE) })
     )
 
     private fun buildLook(ctx: Context, root: LinearLayout) {
@@ -633,12 +635,12 @@ class SettingsFragment : Fragment() {
         val aboutCard = Ui.card(ctx, padding = 6)
         aboutCard.addView(settingRow(ctx, "检查更新", "当前版本 v${UpdateManager.currentVersionName()}（versionCode ${UpdateManager.currentVersionCode()}）") { UpdateDialog.checkAndShow(requireActivity()) })
         aboutCard.addView(divider(ctx))
-        aboutCard.addView(settingRow(ctx, "官网首页", "https://moapp390.surge.sh/") {
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://moapp390.surge.sh/")))
-            } catch (_: Exception) {
-                toast("没有可用的浏览器，请手动访问 https://moapp390.surge.sh/")
-            }
+        aboutCard.addView(settingRow(ctx, "官网首页", com.autopilot.app.core.OfficialLinks.WEBSITE) {
+            openInBrowser(ctx, com.autopilot.app.core.OfficialLinks.WEBSITE)
+        })
+        aboutCard.addView(divider(ctx))
+        aboutCard.addView(settingRow(ctx, "开源地址", com.autopilot.app.core.OfficialLinks.SOURCE) {
+            openInBrowser(ctx, com.autopilot.app.core.OfficialLinks.SOURCE)
         })
         root.addView(aboutCard)
 
@@ -702,6 +704,14 @@ class SettingsFragment : Fragment() {
     }
 
     private fun prefs() = requireContext().getSharedPreferences("autopilot_store", Context.MODE_PRIVATE)
+
+    private fun openInBrowser(ctx: Context, url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
+            toast("没有可用的浏览器，请手动访问 $url")
+        }
+    }
 
     private fun settingRow(ctx: Context, title: String, sub: String, onClick: () -> Unit): View {
         val row = Ui.hRow(ctx)

@@ -109,9 +109,10 @@ object ToolTaxonomy {
             setOf("info.clip_get", "info.clip_set"),
             listOf("剪贴板", "复制文本", "读取剪贴板", "写入剪贴板")),
 
-        Group("系统与应用管理", "Shell、终端与 Termux",
-            setOf("sys.shell", "sys.shell_app", "termux.status", "termux.run"),
-            listOf("Shell", "终端", "命令", "Termux", "Linux", "脚本", "pm", "am")),
+        Group("系统与应用管理", "Shell、终端与应用状态",
+            setOf("sys.shell", "sys.shell_app", "termux.status", "termux.run", "mt.status"),
+            listOf("Shell", "终端", "命令", "Termux", "Linux", "脚本", "pm", "am",
+                "MT管理器", "MT 管理器", "MT", "管理器", "存活", "是否运行")),
         Group("系统与应用管理", "应用管理",
             setOf("info.apps", "app.install", "app.shortcut"),
             listOf("应用列表", "安装 APK", "卸载", "桌面快捷方式", "已安装应用")),
@@ -217,8 +218,10 @@ object ToolTaxonomy {
                     append("  · ").append(fn).append("：")
                     append(inDomain.filter { it.second.function == fn }
                         .joinToString("、") { (t, _) ->
-                            val base = "${t.id} ${t.name}"
-                            if (withDesc && !noDesc(t)) "$base（${t.desc}）" else base
+                            val base = "${t.id} ${com.autopilot.app.core.AppRuntimeStatus.decorateToolName(t.id, t.name)}"
+                            if (withDesc && !noDesc(t)) "$base（${
+                                com.autopilot.app.core.AppRuntimeStatus.decorateToolDesc(t.id, t.desc)
+                            }）" else base
                         })
                     append('\n')
                 }
@@ -230,8 +233,10 @@ object ToolTaxonomy {
                 fallback.groupBy { it.first.category }.forEach { (cat, list) ->
                     append("  · ").append(cat).append("：")
                     append(list.joinToString("、") { (t, _) ->
-                        val base = "${t.id} ${t.name}"
-                        if (withDesc && !noDesc(t)) "$base（${t.desc}）" else base
+                        val base = "${t.id} ${com.autopilot.app.core.AppRuntimeStatus.decorateToolName(t.id, t.name)}"
+                        if (withDesc && !noDesc(t)) "$base（${
+                            com.autopilot.app.core.AppRuntimeStatus.decorateToolDesc(t.id, t.desc)
+                        }）" else base
                     })
                     append('\n')
                 }

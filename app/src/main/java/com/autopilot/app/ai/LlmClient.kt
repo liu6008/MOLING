@@ -145,11 +145,27 @@ object LlmClient {
         return arr
     }
 
-    private fun applyDeepSeekThinking(body: JSONObject, model: String, deepThinking: Boolean) {
+    private fun applyDeepSeekThinking(
+        body: JSONObject,
+        model: String,
+        deepThinking: Boolean,
+        reasoningEffort: String = "medium"
+    ) {
         if (!model.contains("deepseek", ignoreCase = true)) return
         try {
             body.put("thinking", JSONObject().put("type", if (deepThinking) "enabled" else "disabled"))
-            if (deepThinking) body.put("reasoning_effort", "high")
+            if (deepThinking) {
+                // DeepSeek 官方取值：low / high / max（极低与低→low，中与高→high，极高→max）
+                val dsEffort = when (reasoningEffort.trim().lowercase()) {
+                    "minimal", "low" -> "low"
+                    "medium", "high" -> "high"
+                    "xhigh" -> "max"
+                    else -> "high"
+                }
+                body.put("reasoning_effort", dsEffort)
+            } else {
+                body.remove("reasoning_effort")
+            }
         } catch (_: Exception) {}
     }
 
@@ -204,7 +220,8 @@ object LlmClient {
         tools: JSONArray? = null,
         temperature: Double? = null,
         maxTokens: Int? = null,
-        deepThinking: Boolean = false
+        deepThinking: Boolean = false,
+        reasoningEffort: String = "medium"
     ): ChatResponse = withContext(Dispatchers.IO) {
         val body = JSONObject()
         body.put("model", cfg.model)
@@ -239,7 +256,7 @@ object LlmClient {
             body.put("tools", tools)
             body.put("tool_choice", "auto")
         }
-        applyDeepSeekThinking(body, cfg.model, deepThinking)
+        applyDeepSeekThinking(body, cfg.model, deepThinking, reasoningEffort)
         val reqBuilder = Request.Builder().url(chatEndpoint(cfg))
         val key = Store.decryptKey(cfg)
         if (key.isNotBlank()) reqBuilder.header("Authorization", "Bearer $key")
@@ -263,7 +280,8 @@ object LlmClient {
         deepThinking: Boolean = false,
         onDelta: (String) -> Unit,
         onReasoningDelta: (String) -> Unit = {},
-        cancelKey: String? = null
+        cancelKey: String? = null,
+        reasoningEffort: String = "medium"
     ): ChatResponse = withContext(Dispatchers.IO) {
         val body = JSONObject()
         body.put("model", cfg.model)
@@ -302,7 +320,7 @@ object LlmClient {
             body.put("tool_choice", "auto")
         }
 
-        applyDeepSeekThinking(body, cfg.model, deepThinking)
+        applyDeepSeekThinking(body, cfg.model, deepThinking, reasoningEffort)
 
         val reqBuilder = Request.Builder().url(chatEndpoint(cfg))
         val key = Store.decryptKey(cfg)
@@ -313,7 +331,7 @@ object LlmClient {
             while (it.hasNext()) { val k = it.next(); reqBuilder.header(k, hdrs.getString(k)) }
         } catch (_: Exception) { }
 
-        com.autopilot.app.core.AppLogger.log("Llm", "流式请求 model=${cfg.model} url=${chatEndpoint(cfg)} 消息数=${messages.size} 工具数=${tools?.length()?:0} 思考=$deepThinking")
+        com.autopilot.app.core.AppLogger.log("Llm", "流式请求 model=${cfg.model} url=${chatEndpoint(cfg)} 消息数=${messages.size} 工具数=${tools?.length()?:0} 思考=$deepThinking 强度=$reasoningEffort")
         val call = client(120).newCall(reqBuilder.post(body.toString().toRequestBody(jsonType)).build())
         if (cancelKey != null) keyedCalls[cancelKey] = call
         val resp = try { trackedCall(call) { it } } finally {
