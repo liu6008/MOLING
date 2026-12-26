@@ -1,7 +1,10 @@
 package com.autopilot.app.tools
 
+import android.content.Context
 import com.autopilot.app.agent.AgentRuntime
+import com.autopilot.app.agent.AgentWorkspace
 import com.autopilot.app.agent.AgentSearch
+import com.autopilot.app.data.AgentDb
 import com.autopilot.app.data.AgentRecord
 import com.autopilot.app.data.AgentRepo
 import com.autopilot.app.data.AgentStatus
@@ -11,6 +14,10 @@ import com.autopilot.app.data.ToolResult
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 object AgentTools {
 
@@ -26,6 +33,7 @@ object AgentTools {
         ToolRegistry.register(status())
         ToolRegistry.register(list())
         ToolRegistry.register(rename())
+        ToolRegistry.register(delete())
         ToolRegistry.register(setModel())
         ToolRegistry.register(setTools())
         ToolRegistry.register(setWakePolicy())
@@ -66,6 +74,41 @@ object AgentTools {
 
     private fun agentJson(ctx: ToolContext, a: AgentRecord): JSONObject =
         AgentRuntime.statusJson(ctx.app, a)
+
+    private fun purgeAgent(ctx: Context, a: AgentRecord, deleteFiles: Boolean): String {
+        val sid = a.sessionId
+        val db = AgentDb.db(ctx)
+        try { db.delete("agent_links", "from_session=? OR to_session=?", arrayOf(sid, sid)) } catch (_: Exception) {}
+        try { db.delete("messages", "session_id=?", arrayOf(sid)) } catch (_: Exception) {}
+        try { db.delete("turns", "agent_id=?", arrayOf(a.id)) } catch (_: Exception) {}
+        try { db.delete("call_chains", "session_id=?", arrayOf(sid)) } catch (_: Exception) {}
+        try { db.delete("agent_rename_log", "agent_id=?", arrayOf(a.id)) } catch (_: Exception) {}
+        try { db.delete("group_members", "agent_id=?", arrayOf(a.id)) } catch (_: Exception) {}
+        try { db.delete("sessions", "id=?", arrayOf(sid)) } catch (_: Exception) {}
+        try { db.delete("search_fts", "session_id=?", arrayOf(sid)) } catch (_: Exception) {}
+        try { db.delete("search_meta", "session_id=?", arrayOf(sid)) } catch (_: Exception) {}
+        try { AgentRepo.deleteAgent(ctx, a.id) } catch (_: Exception) {}
+        try { ChatStore.delete(ctx, sid) } catch (_: Exception) {}
+
+        val dir = AgentWorkspace.agentDir(ctx, a.agentNo)
+        if (!dir.exists()) return "none"
+        if (deleteFiles) {
+            return try {
+                if (dir.deleteRecursively()) "deleted" else "delete_failed:${dir.absolutePath}"
+            } catch (_: Exception) { "delete_failed:${dir.absolutePath}" }
+        }
+        return try {
+            val archiveRoot = File(AgentWorkspace.root(ctx), "_deleted").apply { mkdirs() }
+            val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            var dest = File(archiveRoot, String.format(Locale.US, "%04d_%s", a.agentNo, ts))
+            var i = 2
+            while (dest.exists()) {
+                dest = File(archiveRoot, String.format(Locale.US, "%04d_%s_%d", a.agentNo, ts, i))
+                i++
+            }
+            if (dir.renameTo(dest)) "archived:${dest.absolutePath}" else "kept:${dir.absolutePath}"
+        } catch (_: Exception) { "kept:${dir.absolutePath}" }
+    }
 
     private fun create() = tool(
         "agent.create", "创建智能体",
@@ -121,7 +164,7 @@ object AgentTools {
     }
 
     private fun send() = tool(
-        "agent.send", "给智能体发消息",
+        "agent.send", "向智能体发送消息",
         "向指定智能体发送消息。wake=true 时若它没在运行则启动它执行。",
         listOf(
             ToolParam("target", "目标（id/名称/会话ID）", required = true),
@@ -137,7 +180,7 @@ object AgentTools {
     }
 
     private fun ask() = tool(
-        "agent.ask", "提问并等待回答",
+        "agent.ask", "向智能体提问",
         "向智能体发一条消息并同步等待它本轮回复（默认 120 秒，最长 300 秒）。与 agent.send 的区别：send 只投递不等待，ask 会阻塞到拿到结果或超时。仅主控/用户可用。",
         listOf(
             ToolParam("target", "目标（id/名称/会话ID）", required = true),
@@ -270,7 +313,7 @@ object AgentTools {
     }
 
     private fun setModel() = tool(
-        "agent.set_model", "切换模型",
+        "agent.set_model", "设置智能体模型",
         "仅允许主控/父级修改子代理模型；子代理不能给自己换模型（防自我提权）。",
         listOf(
             ToolParam("target", "目标", required = true),
@@ -325,7 +368,7 @@ object AgentTools {
     }
 
     private fun report() = tool(
-        "agent.report", "向父级汇报",
+        "agent.report", "向父智能体汇报",
         "子代理向父级汇报进度/结果；主控调用等价于写一条系统消息。",
         listOf(
             ToolParam("target", "父级（子代理留空=自动找父级）", required = false),
@@ -354,7 +397,7 @@ object AgentTools {
     }
 
     private fun message() = tool(
-        "agent.message", "群内发消息",
+        "agent.message", "智能体群内发言",
         "在群聊中发言并点名：正文写 @名字 会唤醒对方，可 @ 多人；不 @ 则全群可见并唤醒全体。",
         listOf(
             ToolParam("group_id", "群 ID", required = true),
@@ -379,8 +422,68 @@ object AgentTools {
         else ToolResult.ok(com.autopilot.app.agent.GroupMessenger.describe(r))
     }
 
+    private fun delete() = tool(
+        "agent.delete", "删除智能体",
+        "停止并删除指定智能体（可按 id/名称/会话 ID）。模型可用它删除自己创建的子智能体。默认有子智能体时拒绝，cascade=true 递归删除；默认把工作区文件归档保留，delete_files=true 才彻底删除文件。",
+        listOf(
+            ToolParam("target", "目标（id/名称/会话 ID）", required = true),
+            ToolParam("cascade", "同时删除子智能体", ParamType.BOOLEAN, required = false, placeholder = "false"),
+            ToolParam("delete_files", "删除工作区文件", ParamType.BOOLEAN, required = false, placeholder = "false")
+        )
+    ) { ctx, p ->
+        val raw = p.optString("target").trim()
+        if (raw.isBlank()) return@tool ToolResult.fail("E_AGENT_NOT_FOUND: 请提供要删除的智能体 id、名称或会话 ID")
+        val a = resolve(ctx, raw)
+            ?: return@tool ToolResult.fail("E_AGENT_NOT_FOUND: 找不到智能体 $raw")
+        if (ctx.agentId == a.id) return@tool ToolResult.fail("E_DELETE_SELF: 不能删除自己")
+        if (ctx.agentId != null && a.parentId != ctx.agentId) {
+            return@tool ToolResult.fail("E_DELETE_DENIED: 子代理只能删除自己的直接子智能体")
+        }
+        val cascade = p.optBoolean("cascade", false)
+        val deleteFiles = p.optBoolean("delete_files", false)
+        val byParent = AgentRepo.listAgents(ctx.app).groupBy { it.parentId }
+        val targets = ArrayList<AgentRecord>()
+        val seen = HashSet<String>()
+        fun collect(x: AgentRecord) {
+            if (!seen.add(x.id)) return
+            for (c in byParent[x.id].orEmpty()) collect(c)
+            targets.add(x)
+        }
+        collect(a)
+        if (targets.size > 1 && !cascade) {
+            val kids = targets.filter { it.id != a.id }.joinToString("、") { "${it.name}(${it.id})" }
+            return@tool ToolResult.fail(
+                "E_HAS_CHILDREN: ${a.name} 仍有 ${targets.size - 1} 个子智能体：$kids。如确认一起删除，请传 cascade=true"
+            )
+        }
+        var stopped = 0
+        for (t in targets) {
+            val active = AgentRuntime.isRunning(t.id) || t.status in setOf("RUNNING", "PAUSED", "QUEUED")
+            if (active) {
+                try { AgentRuntime.stop(ctx.app, t.id); stopped++ } catch (_: Exception) {}
+            }
+        }
+        if (stopped > 0) delay(350)
+        val done = JSONArray()
+        for (t in targets) {
+            val ws = purgeAgent(ctx.app, t, deleteFiles)
+            done.put(JSONObject().apply {
+                put("id", t.id); put("name", t.name); put("session_id", t.sessionId)
+                put("agent_no", t.agentNo); put("workspace", ws)
+            })
+        }
+        val out = JSONObject().apply {
+            put("deleted", done.length()); put("stopped", stopped)
+            put("delete_files", deleteFiles); put("items", done)
+        }
+        ToolResult.ok(out.toString(2), mapOf(
+            "deleted_count" to done.length().toString(),
+            "agent_id" to a.id
+        ))
+    }
+
     private fun search() = tool(
-        "agent.search", "全文检索",
+        "agent.search", "检索会话消息",
         "检索所有会话与子代理消息，返回命中的会话、片段和 agent 名称。支持中文 2-gram。",
         listOf(
             ToolParam("query", "关键词", required = true),

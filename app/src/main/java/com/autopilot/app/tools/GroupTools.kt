@@ -46,7 +46,7 @@ object GroupTools {
     }
 
     private fun create() = tool(
-        "group.create", "建群",
+        "group.create", "创建群聊",
         "创建一个群聊，之后可邀请智能体加入。",
         listOf(ToolParam("name", "群名称", required = true))
     ) { ctx, p ->
@@ -57,7 +57,7 @@ object GroupTools {
     }
 
     private fun list() = tool(
-        "group.list", "群列表",
+        "group.list", "获取群聊列表",
         "列出全部群（含成员数）。",
         emptyList()
     ) { ctx, _ ->
@@ -69,7 +69,7 @@ object GroupTools {
     }
 
     private fun invite() = tool(
-        "group.invite", "拉人进群",
+        "group.invite", "邀请群成员",
         "邀请一个智能体进群；同群不允许同名（返回 false）。",
         listOf(
             ToolParam("group_id", "群 ID", required = true),
@@ -84,7 +84,7 @@ object GroupTools {
     }
 
     private fun kick() = tool(
-        "group.kick", "踢人",
+        "group.kick", "移除群成员",
         "把成员移出群；其会话与私有文件保留。",
         listOf(
             ToolParam("group_id", "群 ID", required = true),
@@ -98,7 +98,7 @@ object GroupTools {
     }
 
     private fun send() = tool(
-        "group.send", "群内发言",
+        "group.send", "发送群聊消息",
         "发群消息（全群可见）。正文里写 @名字 就是点名：@谁就唤醒谁，可一次 @ 多人，成员之间也能互 @；不 @ 则唤醒全体。",
         listOf(
             ToolParam("group_id", "群 ID", required = true),
@@ -123,7 +123,7 @@ object GroupTools {
     }
 
     private fun report() = tool(
-        "group.report", "群内汇报",
+        "group.report", "提交群内汇报",
         "向群里提交汇报：全体成员可见，气泡带左侧粗线与「汇报」标签。不会唤醒其他人。",
         listOf(
             ToolParam("group_id", "群 ID", required = true),
@@ -139,7 +139,7 @@ object GroupTools {
     }
 
     private fun sendFile() = tool(
-        "group.send_file", "群文件",
+        "group.send_file", "发送群文件",
         "把本地文件复制到群共享目录并发消息（单文件 ≤20MB，群共享 ≤500MB）。",
         listOf(
             ToolParam("group_id", "群 ID", required = true),
@@ -179,7 +179,7 @@ object GroupTools {
     }
 
     private fun history() = tool(
-        "group.history", "群历史",
+        "group.history", "获取群聊历史",
         "读取群消息。filter=ALL/BROADCAST/DIRECT/FILE/REPORT。",
         listOf(
             ToolParam("group_id", "群 ID", required = true),
@@ -206,7 +206,7 @@ object GroupTools {
     }
 
     private fun dissolve() = tool(
-        "group.dissolve", "解散群",
+        "group.dissolve", "解散群聊",
         "解散群：成员 soft stop（会话与文件保留），群消息清除。",
         listOf(ToolParam("group_id", "群 ID", required = true))
     ) { ctx, p ->
@@ -219,7 +219,7 @@ object GroupTools {
     }
 
     private fun mute() = tool(
-        "group.mute", "群内禁言",
+        "group.mute", "设置群内禁言",
         "群主/用户可禁言或解除禁言某个成员。被禁言者不能发言/发文件，但仍能收到 @ 与广播。",
         listOf(
             ToolParam("group_id", "群 ID", required = true),
@@ -237,7 +237,7 @@ object GroupTools {
     }
 
     private fun setTask() = tool(
-        "group.set_task", "改成员任务",
+        "group.set_task", "设置成员任务",
         "群主/用户给群内成员下达/修改任务（覆盖其原始 task，仅在该群视角生效）。留空=恢复原任务。",
         listOf(
             ToolParam("group_id", "群 ID", required = true),

@@ -182,6 +182,10 @@ object ToolRegistry {
         GroupTools.registerAll()
 
         com.autopilot.app.enhance.EnhanceTools.registerAll()
+        P0Tools.registerAll()
+        P1Tools.registerAll()
+        P2Tools.registerAll()
+        P3Tools.registerAll()
     }
 }
 

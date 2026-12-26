@@ -216,7 +216,7 @@ object SystemTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "sys.shell_app"
-            override val name = "普通终端"
+            override val name = "应用级终端"
             override val category = "系统操作"
             override val desc = "以普通应用身份（无需 Shizuku/root）执行 shell 命令，工作目录为应用私有 files 目录。适合访问应用自己的目录、执行不要求高权限的命令；高权限系统命令仍用 sys.shell。超时 timeout（秒）默认 300，范围 10~3600，超时会强制结束进程。"
             override val params = listOf(
@@ -501,7 +501,7 @@ object SystemTools {
     private fun registerNativeBasics() {
         ToolRegistry.register(object : Tool {
             override val id = "sys.toast"
-            override val name = "弹出提示"
+            override val name = "显示轻提示"
             override val category = "系统操作"
             override val desc = "用 Android 原生 API 弹出 Toast 提示（消息/通知式提醒）"
             override val params = listOf(ToolParam("msg", "提示内容", ParamType.TEXT, "", true))
@@ -518,7 +518,7 @@ object SystemTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "sys.vibrate"
-            override val name = "震动反馈"
+            override val name = "设备震动"
             override val category = "系统操作"
             override val desc = "用 Android 原生 API 触发震动（时长毫秒，默认 300）"
             override val params = listOf(ToolParam("ms", "震动时长(毫秒)", ParamType.NUMBER, "300", false))

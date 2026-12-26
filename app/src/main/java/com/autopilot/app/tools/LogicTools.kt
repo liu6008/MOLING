@@ -68,7 +68,7 @@ object LogicTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "logic.wait"
-            override val name = "延时等待"
+            override val name = "等待指定时长"
             override val category = "逻辑控制"
             override val desc = "等待指定时间"
             override val params = listOf(
@@ -150,7 +150,7 @@ object LogicTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "logic.throw"
-            override val name = "抛出异常"
+            override val name = "主动抛出异常"
             override val category = "逻辑控制"
             override val desc = "主动抛错并终止任务"
             override val params = listOf(ToolParam("message", "错误信息", ParamType.TEXT, "", true))

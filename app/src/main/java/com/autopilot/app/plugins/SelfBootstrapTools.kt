@@ -20,7 +20,7 @@ object SelfBootstrapTools {
         registered = true
         ToolRegistry.register(object : Tool {
             override val id = "sys.write_plugin"
-            override val name = "自创工具·写插件"
+            override val name = "创建插件"
             override val category = "高级工具"
             override val desc =
                 "当现有工具确实无法完成任务时，把你自己写的 JS 插件【完整源码】写入并提交用户审核。" +
@@ -51,7 +51,7 @@ object SelfBootstrapTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "sys.reload_plugins"
-            override val name = "自创工具·生效重载"
+            override val name = "重载插件"
             override val category = "高级工具"
             override val desc =
                 "在 sys.write_plugin 成功后调用：向用户弹出确认框审核你刚写的插件（新插件或覆盖修改已启用插件都需确认），" +
@@ -70,7 +70,7 @@ object SelfBootstrapTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "sys.list_plugins"
-            override val name = "自创工具·查看插件列表"
+            override val name = "获取插件列表"
             override val category = "高级工具"
             override val desc =
                 "列出当前所有已存在的插件（含其他对话创建的、用户导入的）：每条给出 @id、名称、启用状态和工具数。" +
@@ -102,7 +102,7 @@ object SelfBootstrapTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "sys.delete_plugin"
-            override val name = "自创工具·删除插件"
+            override val name = "删除插件"
             override val category = "高级工具"
             override val desc =
                 "删除任意一个插件（含其他对话创建的、用户导入的），参数 plugin_id 为插件清单中的 @id（先用 sys.list_plugins 查到准确 @id）。" +

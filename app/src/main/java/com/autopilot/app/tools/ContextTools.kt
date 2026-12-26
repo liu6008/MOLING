@@ -11,7 +11,7 @@ object ContextTools {
     fun registerAll() {
         ToolRegistry.register(object : Tool {
             override val id = "sys.list_available_tools"
-            override val name = "查看当前可用工具"
+            override val name = "获取可用工具列表"
             override val category = "高级工具"
             override val desc = "查看当前对话模式下 AI 可用的全部工具清单（含名称、分类、用途）。用户问“你现在有什么工具/你会做什么”时调用；聊天模式下列出的是聊天模式开放的工具表，工作模式下列出全部启用工具。"
             override val params: List<ToolParam> = emptyList()

@@ -19,7 +19,7 @@ object JsTools {
     fun register() {
         ToolRegistry.register(object : Tool {
             override val id = "tools.js_exec"
-            override val name = "JS 脚本执行"
+            override val name = "执行 JavaScript 脚本"
             override val category = "高级工具"
             override val desc = "执行 JavaScript 代码，可用 api.shell/api.httpGet/api.toast/api.log/api.sleep"
             override val params = listOf(

@@ -74,7 +74,7 @@ object InfoTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "info.apps"
-            override val name = "应用列表"
+            override val name = "获取已安装应用列表"
             override val category = "信息获取"
             override val desc = "获取已安装应用列表（包名:名称）"
             override val params = listOf(
@@ -117,7 +117,7 @@ object InfoTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "info.time"
-            override val name = "时间/日期"
+            override val name = "获取当前时间与日期"
             override val category = "信息获取"
             override val desc = "获取当前时间与时间戳"
             override val params = listOf(
@@ -135,7 +135,7 @@ object InfoTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "info.random"
-            override val name = "随机数"
+            override val name = "生成随机数"
             override val category = "信息获取"
             override val desc = "生成随机整数或随机字符串"
             override val params = listOf(

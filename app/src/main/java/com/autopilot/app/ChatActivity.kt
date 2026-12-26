@@ -258,6 +258,8 @@ class ChatActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.autopilot.app.core.UserAskBridge.attach(this)
+        com.autopilot.app.core.FilePresenter.attach(this)
         val isDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
                 android.content.res.Configuration.UI_MODE_NIGHT_YES
 
@@ -280,8 +282,16 @@ class ChatActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        com.autopilot.app.core.UserAskBridge.detach(this)
+        com.autopilot.app.core.FilePresenter.detach(this)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        com.autopilot.app.core.UserAskBridge.detach(this)
+        com.autopilot.app.core.FilePresenter.detach(this)
         stopThinkingAnim()
         mainHandler.removeCallbacksAndMessages(null)
 

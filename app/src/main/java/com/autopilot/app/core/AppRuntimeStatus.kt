@@ -196,7 +196,10 @@ object AppRuntimeStatus {
     /** 在工具目录 / 工具 Schema 的“工具名”后动态附加当前状态。 */
     fun decorateToolName(toolId: String, baseName: String, ctx: Context? = null): String {
         val suffix = when (toolId) {
-            "termux.status", "termux.run", "termux.open" -> termux(ctx).label
+            "termux.status", "termux.run", "termux.open",
+            "termux.job_list", "termux.job_output", "termux.job_kill",
+            "termux.session_open", "termux.session_list", "termux.session_send",
+            "termux.session_read", "termux.session_signal", "termux.session_close" -> termux(ctx).label
             "mt.status", "mt.open" -> mt(ctx).label
             else -> return baseName
         }
@@ -206,7 +209,10 @@ object AppRuntimeStatus {
     /** 当工具被按需加载时，在描述开头再强调一次当前状态。 */
     fun decorateToolDesc(toolId: String, desc: String, ctx: Context? = null): String {
         val label = when (toolId) {
-            "termux.status", "termux.run", "termux.open" -> termux(ctx).label
+            "termux.status", "termux.run", "termux.open",
+            "termux.job_list", "termux.job_output", "termux.job_kill",
+            "termux.session_open", "termux.session_list", "termux.session_send",
+            "termux.session_read", "termux.session_signal", "termux.session_close" -> termux(ctx).label
             "mt.status", "mt.open" -> mt(ctx).label
             else -> return desc
         }

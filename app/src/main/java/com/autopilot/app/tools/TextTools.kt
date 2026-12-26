@@ -82,13 +82,13 @@ object TextTools {
             "解释输入代码的功能、逻辑与关键点，用中文通俗说明。"
         ))
         ToolRegistry.register(aiTool(
-            "text.regexgen", "正则生成",
+            "text.regexgen", "生成正则表达式",
             "根据自然语言描述生成对应的正则表达式，只输出表达式本身。", true, "正则需求描述"
         ))
 
         ToolRegistry.register(object : Tool {
             override val id = "text.regex_run"
-            override val name = "正则匹配/提取"
+            override val name = "正则表达式处理"
             override val category = "文本处理"
             override val desc = "对文本执行正则匹配，可提取匹配结果或做替换"
             override val params = listOf(
@@ -201,7 +201,7 @@ object TextTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "text.concat"
-            override val name = "拼接/格式化"
+            override val name = "文本拼接与格式化"
             override val category = "文本处理"
             override val desc = "将多个变量/文本按模板拼接（支持变量替换）"
             override val params = listOf(

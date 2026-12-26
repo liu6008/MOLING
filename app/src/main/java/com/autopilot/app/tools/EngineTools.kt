@@ -13,7 +13,7 @@ object EngineTools {
         registered = true
         ToolRegistry.register(object : Tool {
             override val id = "sys.js_engine"
-            override val name = "切换 JS 执行引擎"
+            override val name = "设置 JavaScript 引擎"
             override val category = "高级工具"
             override val desc =
                 "切换 JS 脚本的执行引擎（仅当用户在「实验室 → JS 引擎设置」里开启了「让 AI 自己选择引擎」时才可调用）。" +

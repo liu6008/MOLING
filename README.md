@@ -21,6 +21,9 @@ MOLING 是一个本地优先的 Android AI 自动化助手。它通过用户主�
 - **消息操作**：长按消息弹出圆角气泡菜单；支持复制、选择文本、修改/因果撤回、重新生成与朗读（未配置 TTS 时回退微软 Edge 默认女声）。
 - **应用状态感知**：工具名动态附带 Termux / MT 管理器的安装、运行与授权状态。
 - **启动静默维护**：启动时静默检查更新，并清理更新目录中已过期的安装包与残留临时文件。
+- **文件与任务工具**：支持文件局部编辑 `file.edit`、通配符查找 `file.glob`、内容搜索 `file.grep`、网页正文抓取 `web.fetch`、任务清单 `todo.write` 与定时任务管理工具。
+- **持久终端与后台任务**：可查询、读取、停止 Termux 后台任务；可通过 FIFO 持久会话连续交互，并统一设置默认工作目录。
+- **智能体协作增强**：支持上下文字代理 `agent.fork`、等待结果 `agent.wait`、可用模型查询 `agent.models`、创建/更新跨回合目标、关系链追踪、删除子智能体 `agent.delete` 与受控 JSON 工作流 `workflow.run`。
 
 ## 系统兼容说明
 
@@ -31,8 +34,8 @@ MOLING 是一个本地优先的 Android AI 自动化助手。它通过用户主�
 
 ## 当前版本
 
-- 版本：`3.98`
-- versionCode：`181`
+- 版本：`3.99`
+- versionCode：`182`
 - 包名：`com.autopilot.app.mod`
 - 最低系统：Android 8.0（API 26）
 - 目标系统：Android 13（API 33）
@@ -40,7 +43,7 @@ MOLING 是一个本地优先的 Android AI 自动化助手。它通过用户主�
 
 ## 安装
 
-1. 从 [Releases](https://github.com/liu6008/MOLING/releases/latest) 下载最新的 `MOLING-v3.98.apk`。
+1. 从 [Releases](https://github.com/liu6008/MOLING/releases/latest) 下载最新的 `MOLING-v3.99.apk`。
 2. 核对 `SHA256SUMS.txt` 中的 SHA-256。
 3. 在 Android 设备上允许“安装未知应用”后安装。
 4. 首次启动阅读应用内免责声明与隐私说明，按需授予权限并配置自己的模型 API。

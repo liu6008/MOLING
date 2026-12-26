@@ -42,7 +42,7 @@ object TtsTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "tts.switch"
-            override val name = "语音引擎切换"
+            override val name = "切换语音引擎"
             override val category = "多媒体"
             override val desc = "切换语音合成的服务商/音色/风格，并可选是否允许 AI 自选音色。用户可以让你换一个声音说话时使用。provider：mimo（小米）/ openai / edge（微软免Key）。切换后立即对新朗读生效。"
             override val params = listOf(
@@ -71,7 +71,7 @@ object TtsTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "tts.status"
-            override val name = "查看语音配置"
+            override val name = "获取语音配置"
             override val category = "多媒体"
             override val desc = "查询当前语音合成用的是哪个服务商、哪个音色、哪个模型、是否开启、是否自动播放。想知道「我现在是什么声音」时用它，不需要先合成一段。"
             override val params: List<ToolParam> = emptyList()

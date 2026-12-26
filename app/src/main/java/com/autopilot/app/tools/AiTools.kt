@@ -19,7 +19,7 @@ object AiTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "ai.ask_model"
-            override val name = "模型协作"
+            override val name = "调用协作模型"
             override val category = "模型协作"
             override val desc = "调用模型列表中的指定模型协助处理任务（可选高级推理/识图模型），支持传入图片路径或 URL"
             override val params = listOf(

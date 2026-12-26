@@ -14,7 +14,7 @@ object DiaryTools {
     fun registerAll() {
         ToolRegistry.register(object : Tool {
             override val id = "diary.write"
-            override val name = "写日记"
+            override val name = "新建日记"
             override val category = "日记本"
             override val desc = "写一篇日记（第一人称），自动记录当前时间，用户与 AI 均不可自定义时间。正文 1~2000 字，超过或为空会被拒绝；最多 100 篇，满了先删一篇。返回新日记的 id。"
             override val params = listOf(
@@ -32,7 +32,7 @@ object DiaryTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "diary.list"
-            override val name = "日记列表"
+            override val name = "获取日记列表"
             override val category = "日记本"
             override val desc = "按时间倒序（最新在前）返回日记列表：每条含 id、正文摘要、书写时间。limit 限制条数（默认全部），offset 跳过前 N 条。"
             override val params = listOf(
@@ -61,7 +61,7 @@ object DiaryTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "diary.read"
-            override val name = "读日记"
+            override val name = "读取日记"
             override val category = "日记本"
             override val desc = "按 id 读取某篇日记的完整正文与书写时间。"
             override val params = listOf(
@@ -83,7 +83,7 @@ object DiaryTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "diary.update"
-            override val name = "改日记"
+            override val name = "编辑日记"
             override val category = "日记本"
             override val desc = "编辑某篇日记的正文：created_at 不变（书写时间保持原样），updated_at 更新为当前时间。正文为空或超 2000 字被拒绝；id 不存在返回错误。"
             override val params = listOf(
@@ -103,7 +103,7 @@ object DiaryTools {
 
         ToolRegistry.register(object : Tool {
             override val id = "diary.delete"
-            override val name = "删日记"
+            override val name = "删除日记"
             override val category = "日记本"
             override val desc = "按 id 删除某篇日记。id 不存在返回「日记不存在」。"
             override val params = listOf(

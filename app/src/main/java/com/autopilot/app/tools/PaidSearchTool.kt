@@ -21,7 +21,7 @@ object PaidSearchTool {
     fun register() {
         ToolRegistry.register(object : Tool {
             override val id = "paid_search"
-            override val name = "花钱的搜索"
+            override val name = "增强联网搜索"
             override val category = "联网搜索"
             override val desc = "使用 DeepSeek 官方付费搜索 API 联网搜索或抓取网页（配置取自 设置 → API 技能管理中心 的「联网搜索」与「网页抓取」两份技能配置）。相比免费搜索，它能返回带发布时间、权威度评分（authority 0~4，-1 表示未知）、相关性排序（rerank_score 0~3，≥1.5 为优质）的结果，并可直接获取网页 Markdown 全文。支持高级搜索语法（site:、-site:、-\"短语\"、\"精确短语\"、lang:、after:、before:）。适合查询时效性强的信息（新闻、新版本发布、最新资料）或需要精确答案的场景。注意：此接口按请求次数计费（Search/Fetch 各 5 元/千次，当前暂未计费，官方公告称北京时间 2026-11-01 00:00 起收费），请勿滥用；无结果或失败的请求不计费。"
             override val params = listOf(

@@ -45,7 +45,7 @@ object DeviceTools {
     private fun registerCamera() {
         ToolRegistry.register(object : Tool {
             override val id = "sys.camera_photo"
-            override val name = "拍照（前置/后置）"
+            override val name = "摄像头拍照"
             override val category = "设备能力"
             override val desc = "用系统相机在应用进程内拍一张 JPG，返回文件路径。camera=front 为前置自拍，camera=back 为后置。重要：不要用 sys.shell 执行任何相机命令——shell 进程没有相机权限，必须用本工具。"
             override val params: List<ToolParam> = listOf(
@@ -202,7 +202,7 @@ object DeviceTools {
     private fun registerAccounts() {
         ToolRegistry.register(object : Tool {
             override val id = "sys.accounts"
-            override val name = "读取系统账户"
+            override val name = "获取系统账户列表"
             override val category = "设备能力"
             override val desc = "列出手机里已登录的账户（名称与类型）。需要「账户」相关权限，部分系统账户可能因安全策略不可见。"
             override val params: List<ToolParam> = emptyList()
@@ -227,7 +227,7 @@ object DeviceTools {
     private fun registerBatteryOpt() {
         ToolRegistry.register(object : Tool {
             override val id = "sys.battery_opt"
-            override val name = "电池优化白名单"
+            override val name = "请求电池优化豁免"
             override val category = "设备能力"
             override val desc = "检查本应用是否已被系统加入「不受电池优化限制」；未加入时会弹出系统授权框，请用户点“允许”，否则后台任务会被杀。"
             override val params: List<ToolParam> = emptyList()
@@ -284,7 +284,7 @@ object DeviceTools {
     private fun registerBluetooth() {
         ToolRegistry.register(object : Tool {
             override val id = "sys.bluetooth_devices"
-            override val name = "已配对蓝牙设备"
+            override val name = "获取已配对蓝牙设备"
             override val category = "设备能力"
             override val desc = "列出已配对的蓝牙设备名称与地址。Android 12 起需要「附近的设备」权限，未授予时会明确提示。"
             override val params: List<ToolParam> = emptyList()
