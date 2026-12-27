@@ -390,7 +390,7 @@ class ApiSkillEditActivity : AppCompatActivity() {
                         else -> false to "HTTP ${resp.code}"
                     }
                 }
-                ApiSkills.TTS -> true to "Edge 免密钥，保存后到聊天里试听即可"
+                ApiSkills.TTS -> true to "Edge 为第三方非官方免费通道，仅供个人低频体验，请勿商用或高频调用"
                 else -> true to "无需测试"
             }
         } catch (e: Exception) {

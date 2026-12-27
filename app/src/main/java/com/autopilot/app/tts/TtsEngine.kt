@@ -61,7 +61,7 @@ object TtsEngine {
         if (shouldPlay) TtsPlayer.play(ctx, file)
 
         val providerName = when (provider) {
-            "edge" -> "微软 Edge（免费）"
+            "edge" -> "微软 Edge（第三方免费通道）"
             "deepseek" -> "DeepSeek 官方"
             "mimo" -> "小米 MiMo"
             "openai" -> "OpenAI 兼容"

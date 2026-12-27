@@ -73,7 +73,7 @@ class ApiSkillListActivity : AppCompatActivity() {
 
         emptyHint = Ui.text(
             ctx,
-            if (skill == ApiSkills.TTS) "还没有配置。点右下角 ＋ 添加，推荐「微软 Edge（免费）」，不用密钥直接能用。"
+            if (skill == ApiSkills.TTS) "还没有配置。点右下角 ＋ 添加，推荐「微软 Edge（第三方免费通道）」，不用密钥直接能用。"
             else "还没有配置。点右下角 ＋ 添加，选 DeepSeek 官方或自己的中转地址。",
             13, Ui.textColor(ctx, true)
         ).apply {

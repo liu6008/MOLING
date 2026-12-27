@@ -1,6 +1,10 @@
 package com.autopilot.app
 
 import android.Manifest
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -16,6 +20,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -29,6 +35,7 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.FileProvider
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.lifecycleScope
 import com.autopilot.app.ai.AgentLoop
@@ -79,6 +86,11 @@ class ChatActivity : AppCompatActivity() {
     private var floatSub: TextView? = null
     private var floatSwBusy = false
     private lateinit var input: EditText
+    private var attachPanel: LinearLayout? = null
+    private var attachPanelAnim: ValueAnimator? = null
+    private var attachPanelOpen = false
+    private var attachButton: ImageView? = null
+    private var cameraUri: Uri? = null
     private lateinit var modelLabel: TextView
     private lateinit var titleLabel: TextView
     private lateinit var btnPause: TextView
@@ -252,6 +264,9 @@ class ChatActivity : AppCompatActivity() {
         if (this::drawer.isInitialized && drawer.isDrawerOpen(Gravity.START)) {
             drawer.closeDrawer(Gravity.START); return
         }
+        if (attachPanelOpen || attachPanel?.visibility == View.VISIBLE) {
+            closeAttachPanel(); return
+        }
         @Suppress("DEPRECATION")
         super.onBackPressed()
     }
@@ -293,6 +308,8 @@ class ChatActivity : AppCompatActivity() {
         com.autopilot.app.core.UserAskBridge.detach(this)
         com.autopilot.app.core.FilePresenter.detach(this)
         stopThinkingAnim()
+        attachPanelAnim?.cancel()
+        attachPanelAnim = null
         mainHandler.removeCallbacksAndMessages(null)
 
     }
@@ -692,10 +709,13 @@ class ChatActivity : AppCompatActivity() {
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFFFFFFFF.toInt())
-            setPadding(dp(12), dp(6), dp(12), dp(10))
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(6), dp(12), dp(8))
         }
 
-        wrap.addView(View(this).apply {
+        content.addView(View(this).apply {
             setBackgroundColor(0xFFF0F0F2.toInt())
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
                 bottomMargin = dp(8)
@@ -713,13 +733,18 @@ class ChatActivity : AppCompatActivity() {
             webSearchEnabled = it
             getSharedPreferences("autopilot_store", MODE_PRIVATE).edit().putBoolean("chat_web", it).apply()
         })
-        wrap.addView(pillRow)
+        content.addView(pillRow)
 
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL or Gravity.BOTTOM
-            background = rounded(0xFFF4F4F6.toInt(), dp(24))
-            setPadding(dp(16), dp(6), dp(6), dp(6))
+            background = outlined(0xFFFFFFFF.toInt(), dp(23), 0xFFE3E5EB.toInt(), dp(1))
+            setPadding(dp(14), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         input = EditText(this).apply {
             hint = "给「MOLING」发送消息，可直接交代任务…"
@@ -728,46 +753,53 @@ class ChatActivity : AppCompatActivity() {
             setHintTextColor(0xFFB4B7C0.toInt())
             setBackgroundResource(0)
             maxLines = 5
+            minHeight = dp(42)
             isVerticalScrollBarEnabled = true
             imeOptions = EditorInfo.IME_ACTION_SEND
+            setPadding(0, dp(4), dp(2), dp(4))
             setOnEditorActionListener { _, action, _ ->
                 if (action == EditorInfo.IME_ACTION_SEND) { send(); true } else false
             }
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                topMargin = dp(6); bottomMargin = dp(6)
+            setOnClickListener { closeAttachPanel() }
+            onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) closeAttachPanel()
             }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val sendBtn = TextView(this).apply {
-            text = "↑"
-            textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            val s = dp(36)
-            layoutParams = LinearLayout.LayoutParams(s, s)
+        val sendBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_send_arrow_up)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            contentDescription = "发送"
+            val s = dp(34)
+            layoutParams = LinearLayout.LayoutParams(s, s).apply {
+                marginStart = dp(2); marginEnd = dp(1)
+            }
+            setOnClickListener { send() }
         }
         sendButton = sendBtn
-        fun refreshSend() = refreshSendState()
-        sendBtn.setOnClickListener { send() }
         input.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: android.text.Editable?) { refreshSend() }
+            override fun afterTextChanged(s: android.text.Editable?) { refreshSendState() }
         })
-        refreshSend()
         box.addView(input)
-
-        val attachBtn = TextView(this).apply {
-            text = "＋"
-            textSize = 20f
-            gravity = Gravity.CENTER
-            setTextColor(0xFF555A66.toInt())
-            val s = dp(36)
-            layoutParams = LinearLayout.LayoutParams(s, s)
-            setOnClickListener { showAttachMenu() }
-        }
-        box.addView(attachBtn)
         box.addView(sendBtn)
+        row.addView(box)
+
+        val attachBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_input_plus)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = outlined(0xFFFFFFFF.toInt(), dp(19), 0xFFDDE0E6.toInt(), dp(1))
+            contentDescription = "更多功能"
+            val s = dp(38)
+            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginStart = dp(8) }
+            setOnClickListener { toggleAttachPanel() }
+        }
+        attachButton = attachBtn
+        row.addView(attachBtn)
 
         val previewScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -783,7 +815,7 @@ class ChatActivity : AppCompatActivity() {
         previewScroll.addView(previewRow)
         pendingImageRow = previewRow
         pendingImageScroll = previewScroll
-        wrap.addView(previewScroll)
+        content.addView(previewScroll)
 
         val chip = TextView(this).apply {
             textSize = 11.5f
@@ -799,9 +831,197 @@ class ChatActivity : AppCompatActivity() {
             ).apply { setMargins(dp(6), 0, dp(6), dp(4)) }
         }
         statChip = chip
-        wrap.addView(chip)
-        wrap.addView(box)
+        content.addView(chip)
+        content.addView(row)
+        wrap.addView(content)
+        wrap.addView(buildAttachPanel())
+        refreshSendState()
         return wrap
+    }
+
+    /** 微信式加号面板：在输入栏下方展开，高度约为当前可用高度的 2/10。 */
+    private fun buildAttachPanel(): View {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFFF7F8FA.toInt())
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0)
+        }
+        panel.addView(View(this).apply {
+            setBackgroundColor(0xFFECEEF3.toInt())
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+        })
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        fun addItem(label: String, iconRes: Int, onClick: () -> Unit) {
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                isClickable = true
+                isFocusable = true
+                contentDescription = label
+                setOnClickListener { onClick() }
+            }
+            val iconBox = FrameLayout(this).apply {
+                background = rounded(0xFFF0F1F5.toInt(), dp(15))
+                val s = dp(50)
+                layoutParams = LinearLayout.LayoutParams(s, s)
+            }
+            iconBox.addView(ImageView(this).apply {
+                setImageResource(iconRes)
+                setColorFilter(0xFF2A2C34.toInt())
+                layoutParams = FrameLayout.LayoutParams(dp(27), dp(27), Gravity.CENTER)
+            })
+            item.addView(iconBox)
+            item.addView(TextView(this).apply {
+                text = label
+                textSize = 12f
+                setTextColor(0xFF444852.toInt())
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, 0)
+            })
+            grid.addView(item, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        addItem("相册", R.drawable.ic_attach_gallery) { openGalleryFromPanel() }
+        addItem("拍摄", R.drawable.ic_attach_camera) { openCameraFromPanel() }
+        addItem("文件", R.drawable.ic_attach_archive) { openFileFromPanel() }
+        grid.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        panel.addView(grid)
+        attachPanel = panel
+        return panel
+    }
+
+    private fun toggleAttachPanel() {
+        if (attachPanelOpen) closeAttachPanel() else openAttachPanel()
+    }
+
+    private fun openAttachPanel() {
+        val panel = attachPanel ?: return
+        if (attachPanelOpen) return
+        attachPanelOpen = true
+        attachPanelAnim?.cancel()
+        hideKeyboardForPanel()
+        input.clearFocus()
+        panel.visibility = View.VISIBLE
+        attachButton?.animate()?.rotation(45f)?.setDuration(180)
+            ?.setInterpolator(DecelerateInterpolator())?.start()
+        val available = if (this::drawer.isInitialized && drawer.height > 0) {
+            drawer.height
+        } else {
+            resources.displayMetrics.heightPixels
+        }
+        val target = maxOf(dp(84), (available * 0.20f).toInt())
+        val from = panel.layoutParams.height.coerceAtLeast(0)
+        attachPanelAnim = ValueAnimator.ofInt(from, target).apply {
+            duration = 220
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                val h = anim.animatedValue as Int
+                val lp = panel.layoutParams
+                lp.height = h
+                panel.layoutParams = lp
+                val f = if (target > 0) h.toFloat() / target else 1f
+                panel.alpha = 0.65f + 0.35f * f
+                panel.translationY = (1f - f) * dp(8)
+            }
+            start()
+        }
+    }
+
+    private fun closeAttachPanel(immediate: Boolean = false) {
+        val panel = attachPanel ?: return
+        attachButton?.animate()?.rotation(0f)?.setDuration(180)
+            ?.setInterpolator(DecelerateInterpolator())?.start()
+        if (!attachPanelOpen && panel.visibility == View.GONE) return
+        attachPanelOpen = false
+        attachPanelAnim?.cancel()
+        val from = panel.layoutParams.height
+        if (immediate || from <= 0) {
+            val lp = panel.layoutParams
+            lp.height = 0
+            panel.layoutParams = lp
+            panel.alpha = 1f
+            panel.translationY = 0f
+            panel.visibility = View.GONE
+            return
+        }
+        attachPanelAnim = ValueAnimator.ofInt(from, 0).apply {
+            duration = 180
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                val h = anim.animatedValue as Int
+                val lp = panel.layoutParams
+                lp.height = h
+                panel.layoutParams = lp
+                val f = if (from > 0) h.toFloat() / from else 0f
+                panel.alpha = 0.65f + 0.35f * f
+                panel.translationY = (1f - f) * dp(8)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (!attachPanelOpen) {
+                        val lp = panel.layoutParams
+                        lp.height = 0
+                        panel.layoutParams = lp
+                        panel.alpha = 1f
+                        panel.translationY = 0f
+                        panel.visibility = View.GONE
+                    }
+                }
+            })
+            start()
+        }
+    }
+
+    private fun hideKeyboardForPanel() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        val token = currentFocus?.windowToken ?: input.windowToken ?: return
+        imm.hideSoftInputFromWindow(token, 0)
+    }
+
+    private fun openGalleryFromPanel() {
+        closeAttachPanel(true)
+        try {
+            pickImage.launch("image/*")
+        } catch (e: Exception) {
+            toast("无法打开相册：${e.message}")
+        }
+    }
+
+    private fun openFileFromPanel() {
+        closeAttachPanel(true)
+        try {
+            pickFile.launch(arrayOf("*/*"))
+        } catch (e: Exception) {
+            toast("无法打开文件选择器：${e.message}")
+        }
+    }
+
+    private fun openCameraFromPanel() {
+        closeAttachPanel(true)
+        if (checkSelfPermission(Manifest.permission.CAMERA) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            launchCameraCapture()
+        } else {
+            requestCameraPerm.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun launchCameraCapture() {
+        try {
+            val dir = File(filesDir, "chat_camera").apply { mkdirs() }
+            val file = File(dir, "IMG_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            cameraUri = uri
+            takePicture.launch(uri)
+        } catch (e: Exception) {
+            toast("无法打开相机：${e.message}")
+        }
     }
 
     private fun startStatChip() {
@@ -861,22 +1081,6 @@ class ChatActivity : AppCompatActivity() {
             sb.append(" · 缓存 ").append(rate).append("%")
         }
         return sb.toString()
-    }
-
-    private fun showAttachMenu() {
-        AlertDialog.Builder(this)
-            .setItems(arrayOf("图片（可多选）", "文件（文档 · 文本 · 代码 · CSV · JSON）")) { _, which ->
-                if (which == 0) {
-                    try { pickImage.launch("image/*") } catch (e: Exception) { toast("无法打开相册: ${e.message}") }
-                } else {
-                    try {
-                        pickFile.launch(arrayOf("*/*"))
-                    } catch (e: Exception) {
-                        toast("无法打开文件选择器: ${e.message}")
-                    }
-                }
-            }
-            .show()
     }
 
     private fun handlePickedFiles(uris: List<Uri>) {
@@ -1067,9 +1271,10 @@ class ChatActivity : AppCompatActivity() {
     private fun refreshSendState() {
         val btn = sendButton ?: return
         val has = input.text.isNotBlank() || pendingImages.isNotEmpty() || pendingFiles.isNotEmpty()
-        btn.setTextColor(if (has) 0xFFFFFFFF.toInt() else 0xFFB4B7C0.toInt())
-        btn.background = rounded(if (has) 0xFF4D6BFE.toInt() else 0xFFE6E7EB.toInt(), dp(18))
+        btn.setColorFilter(if (has) 0xFFFFFFFF.toInt() else 0xFFB4B7C0.toInt())
+        btn.background = rounded(if (has) 0xFF4D6BFE.toInt() else 0xFFEDEEF2.toInt(), dp(17))
         btn.isEnabled = has
+        btn.alpha = 1f
     }
 
     private fun compressToB64(uri: Uri): String? {
@@ -1099,12 +1304,27 @@ class ChatActivity : AppCompatActivity() {
     private val pendingFiles = mutableListOf<PendingFile>()
     private var pendingImageRow: LinearLayout? = null
     private var pendingImageScroll: HorizontalScrollView? = null
-    private var sendButton: TextView? = null
+    private var sendButton: ImageView? = null
     private val pickImage = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isNotEmpty()) handlePickedImages(uris)
     }
     private val pickFile = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) handlePickedFiles(uris)
+    }
+    private val takePicture = registerForActivityResult(object : ActivityResultContracts.TakePicture() {
+        override fun createIntent(context: Context, input: Uri): Intent {
+            return super.createIntent(context, input).apply {
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newRawUri("camera_output", input)
+            }
+        }
+    }) { ok ->
+        val uri = cameraUri
+        cameraUri = null
+        if (ok && uri != null) handlePickedImages(listOf(uri))
+    }
+    private val requestCameraPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchCameraCapture() else toast("未授予相机权限，无法拍摄")
     }
 
     private fun loadOrNewConversation() {
@@ -1921,6 +2141,7 @@ class ChatActivity : AppCompatActivity() {
     }
 
     private fun send() {
+        closeAttachPanel(true)
         val text = input.text.toString().trim()
 
         if (compressing) { toast("正在压缩上下文，请稍候…"); return }
@@ -2340,6 +2561,13 @@ class ChatActivity : AppCompatActivity() {
                 bottomRight.toFloat(), bottomRight.toFloat(),
                 bottomLeft.toFloat(), bottomLeft.toFloat()
             )
+        }
+
+    private fun outlined(color: Int, radius: Int, strokeColor: Int, strokeWidth: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius.toFloat()
+            setStroke(strokeWidth, strokeColor)
         }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()

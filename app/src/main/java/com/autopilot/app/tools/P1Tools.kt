@@ -497,7 +497,7 @@ object P1Tools {
                 ToolParam("question", "问题", ParamType.TEXTAREA, "要问用户的问题", required = true),
                 ToolParam("options", "选项", ParamType.TEXTAREA, "可选，每行一个或竖线分隔；留空=纯文本提问", required = false),
                 ToolParam("allow_multiple", "允许多选", ParamType.BOOLEAN, "默认 false（单选）", required = false),
-                ToolParam("allow_free_text", "允许补充文本", ParamType.BOOLEAN, "有选项时是否允许填写其他内容，默认 false", required = false),
+                ToolParam("allow_free_text", "允许补充文本", ParamType.BOOLEAN, "兼容保留；新版提问卡片始终提供可选的自定义补充", required = false),
                 ToolParam("timeout_sec", "超时秒数", ParamType.NUMBER, "默认 120，范围 5~280", required = false)
             )
 

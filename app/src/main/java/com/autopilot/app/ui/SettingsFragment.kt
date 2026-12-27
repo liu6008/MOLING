@@ -152,7 +152,7 @@ class SettingsFragment : Fragment() {
         sys.addView(divider(ctx))
         sys.addView(settingRow(ctx, "开发者选项", "运行日志、详细日志（全量抓取）等排障工具") { openPage(ctx, "dev", "开发者选项") })
         sys.addView(divider(ctx))
-        sys.addView(settingRow(ctx, "帮助与关于", "无线调试引导 · 使用手册 · 隐私与合规 · 退出应用") { openPage(ctx, "help", "帮助与关于") })
+        sys.addView(settingRow(ctx, "帮助与关于", "无线调试引导 · 使用手册 · 隐私政策 · 退出应用") { openPage(ctx, "help", "帮助与关于") })
         sys.addView(divider(ctx))
         sys.addView(settingRow(ctx, "检查更新", "当前 v${UpdateManager.currentVersionName()}（${UpdateManager.currentVersionCode()}）· 检查是否有新版本") { UpdateDialog.checkAndShow(requireActivity()) })
         body.addView(sys)
@@ -225,7 +225,7 @@ class SettingsFragment : Fragment() {
         SettingEntry("开发者选项", "开发者选项", "日志 排障 debug 调试", { openPage(ctx, "dev", "开发者选项") }),
         SettingEntry("详细日志", "开发者选项", "全量日志 抓取 排障", { openPage(ctx, "dev", "开发者选项") }),
         SettingEntry("使用手册", "帮助与关于", "手册 教程 说明 怎么用", { openPage(ctx, "help", "帮助与关于") }),
-        SettingEntry("隐私与合规", "帮助与关于", "隐私 数据 合规 安全", { openPage(ctx, "help", "帮助与关于") }),
+        SettingEntry("隐私政策", "帮助与关于", "隐私 数据 合规 安全 用户协议 免责声明 开源许可 gpl", { openPage(ctx, "help", "帮助与关于") }),
         SettingEntry("无线调试 (ADB) 引导", "帮助与关于", "adb 无线调试 shizuku 引导", { openPage(ctx, "help", "帮助与关于") }),
         SettingEntry("检查更新", "帮助与关于", "更新 升级 新版本 版本 检查 update", { UpdateDialog.checkAndShow(requireActivity()) }),
         SettingEntry("官网首页", "帮助与关于", "官网 网站 官网首页 website", { openInBrowser(requireContext(), com.autopilot.app.core.OfficialLinks.WEBSITE) }),
@@ -642,6 +642,14 @@ class SettingsFragment : Fragment() {
         aboutCard.addView(settingRow(ctx, "开源地址", com.autopilot.app.core.OfficialLinks.SOURCE) {
             openInBrowser(ctx, com.autopilot.app.core.OfficialLinks.SOURCE)
         })
+        aboutCard.addView(divider(ctx))
+        aboutCard.addView(settingRow(ctx, "用户协议与隐私政策", "生效日期 ${com.autopilot.app.core.LegalTexts.EFFECTIVE_DATE} · 查看完整文本") {
+            startActivity(Intent(ctx, DisclaimerActivity::class.java).putExtra(DisclaimerActivity.EXTRA_READ_ONLY, true))
+        })
+        aboutCard.addView(divider(ctx))
+        aboutCard.addView(settingRow(ctx, "开源许可证", "GNU General Public License v3.0") {
+            openInBrowser(ctx, com.autopilot.app.core.OfficialLinks.SOURCE + "/blob/main/LICENSE")
+        })
         root.addView(aboutCard)
 
         root.addView(Ui.sectionTitle(ctx, "帮助"))
@@ -650,7 +658,7 @@ class SettingsFragment : Fragment() {
         helpCard.addView(divider(ctx))
         helpCard.addView(settingRow(ctx, "使用手册", "功能与示例说明") { showManual() })
         helpCard.addView(divider(ctx))
-        helpCard.addView(settingRow(ctx, "隐私与合规", "数据如何存储与使用") { showPrivacy() })
+        helpCard.addView(settingRow(ctx, "隐私政策", "本地数据、权限用途与第三方传输") { showPrivacy() })
         root.addView(helpCard)
 
         root.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, Ui.dp(ctx, 16)) })
@@ -994,50 +1002,21 @@ class SettingsFragment : Fragment() {
     }
 
     private fun showPrivacy() {
-        val msg = """
-MOLING（AI 自动化助手）隐私与合规说明
-生效日期：2026-10-02
-
-一、总体原则
-本应用是一款本地优先的个人自动化工具：不注册账号、不内置账号体系、不设官方服务器，默认不收集、不上传、不出售、不用于广告追踪任何个人数据。你的模型配置、对话、任务、提示词、长期记忆等均保存在本设备的应用私有目录中。
-
-二、各项权限的用途（按需申请，可随时关闭）
-1. 无障碍服务：用于读取当前界面节点、模拟点击/滑动/输入，是实现界面自动化的核心。本应用不会在你未发起任务时静默操作，也不会上传界面内容。
-2. Shizuku / 无线调试（ADB）：用于执行 shell 命令、截屏、应用管理等高级操作，仅在你授权并由 AI 任务调用时执行；命令记录可在“开发者选项-运行日志”查看。
-4. 通知访问权限：仅用于读取通知内容以响应“读取通知”类工具，不会代你发送或删除通知。
-5. 联系人 / 短信 / 通话记录 / 日历：仅在你让 AI 执行对应查询工具时，通过系统原生接口在本机读取，用于完成你的指令；本应用不主动扫描、不后台上传。
-6. 定位：仅在“获取位置”工具被调用时读取，用于回答你的位置相关请求。
-7. 相机 / 麦克风 / 存储：用于扫码、拍照、识图、读写你指定的文件等工具；本应用已移除语音录入功能，不会在后台录音。
-8. 手机状态 / 应用列表 / 剪贴板等：用于获取设备信息、前台应用、剪贴板文本等工具，均为任务触发、按需读取。
-以上权限都可在系统设置或本应用“实验室-工具启用管理”中随时关闭；关闭后相关功能不可用，但不影响其他功能。
-
-三、API 密钥与模型数据
-· 你自行配置的 AI 服务地址与 API 密钥，使用 Android Keystore 生成密钥并以 AES 加密后保存在本机，明文密钥不会写入日志。
-· 为完成对话与工具调用，你的提问、必要的屏幕截图/文件内容/系统信息，会发送到你自己填写的模型服务地址（如 DeepSeek 等第三方，或你自建的本地服务）。该部分数据的处理遵循对应服务商的隐私政策；如重视隐私，可配置本地模型或局域网服务，使数据不出设备。
-· 本应用不内置任何默认的第三方密钥，也不经由作者的服务器中转你的请求。
-
-四、本地数据与日志
-· 对话历史、长期记忆（8 个记忆文件）、任务、提示词、模型配置均存储于本机，可在“数据与存储”中导出、清除或在“调整记忆”中逐条删除；卸载应用会清除应用私有数据，但长期记忆会自动备份到 Download/魔记忆备份/memory_backup.json，重装后首次启动自动恢复（仅当本机记忆为空时）。
-· “开发者选项-详细日志”会记录应用内操作，可能包含界面文字、命令与错误信息，仅保存在本机用于排障，默认不强制开启，你可随时停止并删除；反馈日志前请自行确认其中不含敏感信息。
-
-五、自动化安全与责任
-· 所有自动化动作（点击、输入、安装/卸载应用、发送消息、修改设置等）都应由你主动发起；执行涉及支付、删除、发送、授权等高风险操作前，请自行确认。
-· 因使用自动化、ADB/Shizuku、自定义脚本或第三方模型产生的后果，由使用者自行承担；请勿用于违反法律法规或侵犯他人权益的用途。
-· 本应用不含有意破坏、窃取或绕过安全机制的功能。
-
-六、你的权利
-你有权随时撤回授权、停用任一工具、清除数据或卸载应用。如发现数据异常，可通过“彻底退出应用”停止全部服务，并在系统设置中关闭相关权限。
-        """.trimIndent()
+        val msg = com.autopilot.app.core.LegalTexts.privacyText()
         val sc = ScrollView(requireContext())
         val tv = android.widget.TextView(requireContext()).apply {
             text = msg; textSize = 13f; setTextColor(Ui.textColor(requireContext()))
-            setLineSpacing(Ui.dp(requireContext(), 2).toFloat(), 1.05f)
-            setPadding(Ui.dp(requireContext(), 8), Ui.dp(requireContext(), 8),
-                Ui.dp(requireContext(), 8), Ui.dp(requireContext(), 8))
+            setLineSpacing(Ui.dp(requireContext(), 2).toFloat(), 1.15f)
+            setPadding(Ui.dp(requireContext(), 12), Ui.dp(requireContext(), 8),
+                Ui.dp(requireContext(), 12), Ui.dp(requireContext(), 12))
         }
         sc.addView(tv)
-        MaterialAlertDialogBuilder(requireContext()).setTitle("隐私与合规").setView(sc)
-            .setPositiveButton("知道了", null).show()
+        MaterialAlertDialogBuilder(requireContext()).setTitle("MOLING 隐私政策").setView(sc)
+            .setPositiveButton("知道了", null)
+            .setNeutralButton("查看用户协议") { _, _ ->
+                startActivity(Intent(requireContext(), DisclaimerActivity::class.java)
+                    .putExtra(DisclaimerActivity.EXTRA_READ_ONLY, true))
+            }.show()
     }
 
     private fun showPromptEditor() {
@@ -1046,7 +1025,7 @@ MOLING（AI 自动化助手）隐私与合规说明
 
         val et = android.widget.EditText(ctx).apply {
             setText(current)
-            hint = "一句话描述 AI 的身份和行为，例如：你的名字叫123，你是一个手机自动化助手"
+            hint = "留空使用新版默认提示词；也可写一句话设定 AI 的身份和行为"
             setPadding(48, 36, 48, 36)
             setTextColor(0xFF1A1C25.toInt())
             setHintTextColor(0xFF8A8F9C.toInt())
@@ -1121,7 +1100,7 @@ MOLING（AI 自动化助手）隐私与合规说明
         btnCancel.setOnClickListener { dlg?.dismiss() }
         dlg = MaterialAlertDialogBuilder(ctx)
             .setTitle("自定义系统提示词")
-            .setMessage("给 AI 看的身份说明，留空则使用默认。权限和工具列表会自动附加。")
+            .setMessage("给 AI 看的身份说明，留空则使用新版内置默认提示词；你已保存的自定义内容不会被覆盖。权限、工具列表和安全规则会自动附加。")
             .setView(scroll)
             .setCancelable(true)
             .show()

@@ -13,7 +13,7 @@ object TtsTools {
             override val id = "tts.speak"
             override val name = "语音合成"
             override val category = "多媒体"
-            override val desc = "把文本合成为语音并在应用内播放（多服务商：小米 MiMo / OpenAI 兼容 / Edge 免Key）。只朗读最终面向用户的回复，严禁朗读深度思考/推理过程。edge 服务商无需 API Key；pitch/rate/volume 三个数值参数仅 edge 原生支持（-50~+50，默认 0）。可用 provider 参数在本次朗读临时切换服务商。"
+            override val desc = "把文本合成为语音并在应用内播放（多服务商：小米 MiMo / OpenAI 兼容 / 微软 Edge 第三方免费通道）。只朗读最终面向用户的回复，严禁朗读深度思考/推理过程。edge 无需 API Key，但属于第三方非官方通道，仅供个人低频体验，请勿商用、批量或高频调用；其可用性由第三方决定，可能随时失效。pitch/rate/volume 三个数值参数仅 edge 原生支持（-50~+50，默认 0）。可用 provider 参数在本次朗读临时切换服务商。"
             override val params = listOf(
                 ToolParam("text", "要朗读的文本", ParamType.TEXTAREA, "最终回复内容（不含思考过程）", true),
                 ToolParam("provider", "服务商", ParamType.TEXT, "可选：mimo / openai / edge（不传则用设置里的当前服务商）"),
@@ -78,7 +78,7 @@ object TtsTools {
             override suspend fun run(ctx: ToolContext, p: JSONObject): ToolResult {
                 val provider = TtsStore.provider(ctx.app)
                 val providerName = when (provider) {
-                    "edge" -> "微软 Edge（免费，免密钥）"
+                    "edge" -> "微软 Edge（第三方免费通道，免密钥）"
                     "deepseek" -> "DeepSeek 官方"
                     "mimo" -> "小米 MiMo"
                     "openai" -> "OpenAI 兼容"

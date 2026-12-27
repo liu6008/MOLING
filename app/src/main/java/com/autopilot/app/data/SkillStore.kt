@@ -133,7 +133,7 @@ object SkillStore {
     )
 
     fun vendors(skill: String): List<Vendor> = if (skill == ApiSkills.TTS) listOf(
-        Vendor("edge", "微软 Edge（免费）", "", "", "zh-CN-XiaoxiaoNeural"),
+        Vendor("edge", "微软 Edge（第三方免费通道）", "", "", "zh-CN-XiaoxiaoNeural"),
         Vendor("deepseek", "DeepSeek 官方", "https://api.deepseek.com", "", "stella"),
         Vendor("mimo", "小米 MiMo", "", "", "mimo_default"),
         Vendor("openai", "自定义（OpenAI 兼容）", "")

@@ -29,6 +29,8 @@
 | --- | --- | --- |
 | rany2/edge-tts | LGPL-3.0 | Edge TTS 适配器中的协议修复逻辑参考了该项目的公开实现，详见 https://github.com/rany2/edge-tts |
 
+> 微软 Edge 语音合成通道为非官方第三方通道，与 Microsoft Corporation 无关联、未获其授权或背书；仅供个人低频体验，不得商用、批量或高频调用。详见 [DISCLAIMER.md](DISCLAIMER.md) 第 3 节。
+
 ## 商标与名称
 
 MOLING、DeepSeek、OpenAI、Anthropic、Microsoft、小米、GitHub、Shizuku、Mozilla、QuickJS 等名称与商标归其各自权利人所有。本项目与上述公司或项目不存在隶属、合作或背书关系。

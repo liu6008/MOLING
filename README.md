@@ -2,9 +2,9 @@
 
 MOLING 是一个本地优先的 Android AI 自动化助手。它通过用户主动授权的无障碍服务与 Shizuku / ADB 能力，让大模型在手机上调用工具、执行多步骤任务。
 
-[官网](https://moapp390.surge.sh/) · [下载 APK](https://github.com/liu6008/MOLING/releases/latest) · [免责声明](DISCLAIMER.md) · [许可证](LICENSE)
+[官网](https://moapp390.surge.sh/) · [下载 APK](https://github.com/liu6008/MOLING/releases/latest) · [用户协议](TERMS.md) · [隐私政策](PRIVACY.md) · [免责声明](DISCLAIMER.md) · [许可证](LICENSE)
 
-> **重要提示**：本项目会申请无障碍、屏幕读取、通知读取、联系人、短信、通话记录、日历、定位、相机、麦克风、存储、安装应用等敏感权限，并可执行点击、输入、shell 命令和自动化操作。使用前请完整阅读 [DISCLAIMER.md](DISCLAIMER.md)，并仅在你自己拥有或已获明确授权的设备上使用。
+> **重要提示**：本项目会申请无障碍、屏幕读取、通知读取、联系人、短信、通话记录、日历、定位、相机、麦克风、存储、安装应用等敏感权限，并可执行点击、输入、shell 命令和自动化操作。使用前请完整阅读 [用户协议](TERMS.md)、[隐私政策](PRIVACY.md) 与 [免责声明](DISCLAIMER.md)，并仅在你自己拥有或已获明确授权的设备上使用。
 
 ## 功能特性
 
@@ -18,7 +18,10 @@ MOLING 是一个本地优先的 Android AI 自动化助手。它通过用户主�
 - **悬浮窗与状态栏**：展示工具执行状态、回合轮数、耗时、上下文占用等信息。
 - **工具按需加载**：默认开启 Tool Search，按任务检索并加载工具，节省上下文。
 - **思考强度**：深度思考开关旁提供极低 / 低 / 中 / 高 / 极高五档强度（默认中，思考模式默认关闭）。
-- **消息操作**：长按消息弹出圆角气泡菜单；支持复制、选择文本、修改/因果撤回、重新生成与朗读（未配置 TTS 时回退微软 Edge 默认女声）。
+- **消息操作**：长按消息弹出圆角气泡菜单；支持复制、选择文本、修改/因果撤回、重新生成与朗读（未配置 TTS 时回退微软 Edge 第三方免费通道，仅供个人低频体验，详见免责声明）。
+- **聊天输入栏**：白色圆角输入框 + 发送按钮 + 加号附件面板；面板以动画展开并自适应屏幕高度，提供相册、拍摄与文件入口。
+- **AI 结构化提问**：模型需要确认时使用底部卡片收集单选、多选、补充回答，支持拒绝。
+- **默认提示词与协议**：内置新版中文默认提示词，不覆盖用户自定义提示词；应用内提供完整用户协议、隐私政策与 GPL-3.0 开源许可入口。
 - **应用状态感知**：工具名动态附带 Termux / MT 管理器的安装、运行与授权状态。
 - **启动静默维护**：启动时静默检查更新，并清理更新目录中已过期的安装包与残留临时文件。
 - **文件与任务工具**：支持文件局部编辑 `file.edit`、通配符查找 `file.glob`、内容搜索 `file.grep`、网页正文抓取 `web.fetch`、任务清单 `todo.write` 与定时任务管理工具。
@@ -34,8 +37,8 @@ MOLING 是一个本地优先的 Android AI 自动化助手。它通过用户主�
 
 ## 当前版本
 
-- 版本：`3.99`
-- versionCode：`182`
+- 版本：`4.00`
+- versionCode：`183`
 - 包名：`com.autopilot.app.mod`
 - 最低系统：Android 8.0（API 26）
 - 目标系统：Android 13（API 33）
@@ -43,10 +46,10 @@ MOLING 是一个本地优先的 Android AI 自动化助手。它通过用户主�
 
 ## 安装
 
-1. 从 [Releases](https://github.com/liu6008/MOLING/releases/latest) 下载最新的 `MOLING-v3.99.apk`。
+1. 从 [Releases](https://github.com/liu6008/MOLING/releases/latest) 下载最新的 `MOLING-v4.00.apk`。
 2. 核对 `SHA256SUMS.txt` 中的 SHA-256。
 3. 在 Android 设备上允许“安装未知应用”后安装。
-4. 首次启动阅读应用内免责声明与隐私说明，按需授予权限并配置自己的模型 API。
+4. 首次启动阅读并同意应用内《用户协议》与《隐私政策》，按需授予权限并配置自己的模型 API。
 
 > 官方发布版使用固定签名证书。签名校验失败时，应用会提示“该签名不对，请支持正版”并退出。请勿安装来源不明的改包版本。
 
@@ -113,7 +116,10 @@ apksigner sign --ks your-release.keystore --ks-key-alias your-alias \
 ├── gradlew
 ├── gradlew.bat
 ├── settings.gradle
+├── TERMS.md
+├── PRIVACY.md
 ├── DISCLAIMER.md
+├── SECURITY.md
 ├── THIRD_PARTY_NOTICES.md
 └── LICENSE
 ```
@@ -132,10 +138,13 @@ MOLING 是自动化工具，不是普通聊天应用。使用前请理解：
 ## 隐私与第三方服务
 
 - 应用不设账号系统，不内置官方模型 API 密钥；模型地址与密钥由使用者自行配置。
-- API 密钥通过 Android Keystore 生成密钥并使用 AES 加密后保存在本机。
+- API 密钥通过 Android Keystore 生成密钥并使用 AES-GCM 加密后保存在本机。
 - 为完成对话和工具调用，你主动提交的文本、截图、文件内容或系统信息会被发送到你配置的模型服务或其工具服务商。
-- 应用会访问官网更新清单以检查新版本；该请求不包含模型密钥或对话内容。
+- 应用会访问官网更新清单以检查新版本；该请求不包含模型密钥或对话内容，托管平台可能记录常规访问日志。
+- 长期记忆会备份到公共 `Download/魔记忆备份/memory_backup.json`，卸载应用不会自动删除该备份及你导出的其他文件。
 - 第三方服务的数据处理遵循其各自隐私政策。
+- 「微软 Edge（第三方免费通道）」是非官方第三方朗读通道，与 Microsoft Corporation 无隶属、合作或背书关系；仅供个人低频体验，请勿商用、批量或高频调用。商业或正式场景请改用官方 Azure Speech 或其他合规付费服务；详见 [用户协议](TERMS.md) 与 [免责声明](DISCLAIMER.md)。
+- 完整条款见 [用户协议](TERMS.md)、[隐私政策](PRIVACY.md) 与 [免责声明](DISCLAIMER.md)。
 
 ## 反馈与贡献
 

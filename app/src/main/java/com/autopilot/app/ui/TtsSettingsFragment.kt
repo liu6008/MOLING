@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Switch
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
@@ -23,6 +24,7 @@ import org.json.JSONObject
 class TtsSettingsFragment : Fragment() {
 
     private lateinit var providerSp: androidx.appcompat.widget.AppCompatSpinner
+    private lateinit var edgeNotice: TextView
     private lateinit var apiKeyInput: EditText
     private lateinit var modelInput: EditText
     private lateinit var baseUrlInput: EditText
@@ -50,7 +52,7 @@ class TtsSettingsFragment : Fragment() {
         val enabledSw = Switch(ctx).apply { isChecked = TtsStore.enabled(ctx) }
         col.addView(switchRow(ctx, "语音合成总开关", "关 = 整个 TTS 禁用，任何调用都不发请求", enabledSw))
 
-        val providers = arrayOf("微软 Edge（免费）", "DeepSeek 官方", "小米 MiMo", "OpenAI 兼容")
+        val providers = arrayOf("微软 Edge（第三方免费通道）", "DeepSeek 官方", "小米 MiMo", "OpenAI 兼容")
         val curP = TtsStore.provider(ctx)
         providerSp = Ui.spinner(ctx, providers,
             providers[providerIds.indexOf(curP).coerceAtLeast(0)])
@@ -63,6 +65,17 @@ class TtsSettingsFragment : Fragment() {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
         }
         col.addView(labelRow(ctx, "服务商", providerSp))
+
+        edgeNotice = Ui.text(
+            ctx,
+            "提示：微软 Edge 是第三方非官方免费通道，与微软无关联、未获其授权或背书；仅供个人低频体验，请勿商用、批量或高频调用。商用请改用官方 Azure Speech 或其他合规付费服务。",
+            12,
+            0xFFB45309.toInt()
+        ).apply {
+            setPadding(0, Ui.dp(ctx, 6), 0, Ui.dp(ctx, 6))
+            visibility = View.GONE
+        }
+        col.addView(edgeNotice)
 
         apiKeyInput = EditText(ctx).apply {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -126,6 +139,7 @@ class TtsSettingsFragment : Fragment() {
         })
 
         val isEdge = (p == "edge")
+        if (::edgeNotice.isInitialized) edgeNotice.visibility = if (isEdge) View.VISIBLE else View.GONE
         apiKeyInput.isEnabled = !isEdge
         modelInput.isEnabled = !isEdge
         baseUrlInput.isEnabled = !isEdge

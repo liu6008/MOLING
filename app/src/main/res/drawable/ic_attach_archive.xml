@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 档案袋：带标签页的文件夹 + 横向封口带 + 圆形系绳扣 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M3.2,7.4 C3.2,6.3 4.1,5.4 5.2,5.4 L9.3,5.4 L11.2,7.2 L18.8,7.2 C19.9,7.2 20.8,8.1 20.8,9.2 L20.8,17.6 C20.8,18.7 19.9,19.6 18.8,19.6 L5.2,19.6 C4.1,19.6 3.2,18.7 3.2,17.6 Z"
+        android:strokeColor="#FF1A1C25"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.8" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M3.2,10.7 L20.8,10.7"
+        android:strokeColor="#FF1A1C25"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M8.4,15.1 L14.4,15.1"
+        android:strokeColor="#FF1A1C25"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M16.2,13.4 C17.1,13.4 17.9,14.2 17.9,15.1 C17.9,16 17.1,16.8 16.2,16.8 C15.3,16.8 14.5,16 14.5,15.1 C14.5,14.2 15.3,13.4 16.2,13.4 Z"
+        android:strokeColor="#FF1A1C25"
+        android:strokeWidth="1.6" />
+</vector>

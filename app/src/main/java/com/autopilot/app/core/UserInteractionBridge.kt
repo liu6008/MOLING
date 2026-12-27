@@ -1,20 +1,29 @@
 package com.autopilot.app.core
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
-import android.widget.CheckBox
+import android.view.WindowManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,9 +39,23 @@ sealed class UserAskResult {
 
 /** 聊天页注册后，AI 的 user.ask / file.present 才能在手机界面上弹窗。 */
 object UserAskBridge {
+    private const val C_ACCENT = 0xFF4F6BFF.toInt()
+    private const val C_TEXT = 0xFF1A1C25.toInt()
+    private const val C_SUBTEXT = 0xFF666B79.toInt()
+    private const val C_LINE = 0xFFE5E7EC.toInt()
+    private const val C_SOFT = 0xFFF1F3F7.toInt()
+    private const val C_SELECTED_BG = 0xFFF4F7FF.toInt()
+
     private class PendingAsk(
-        val dialog: AlertDialog,
+        val dialog: BottomSheetDialog,
         val deferred: CompletableDeferred<String>
+    )
+
+    private class OptionUi(
+        val text: String,
+        val row: LinearLayout,
+        val badge: TextView,
+        val check: TextView
     )
 
     @Volatile private var activityRef: WeakReference<Activity>? = null
@@ -75,6 +98,33 @@ object UserAskBridge {
         return if (answer == null) UserAskResult.Timeout else UserAskResult.Answered(answer)
     }
 
+    private fun rounded(color: Int, radius: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius.toFloat()
+        }
+
+    private fun roundedStroke(color: Int, radius: Int, strokeColor: Int, strokeWidth: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius.toFloat()
+            setStroke(strokeWidth, strokeColor)
+        }
+
+    private fun topRounded(color: Int, radius: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadii = floatArrayOf(
+                radius.toFloat(), radius.toFloat(),
+                radius.toFloat(), radius.toFloat(),
+                0f, 0f, 0f, 0f
+            )
+        }
+
+    private fun toast(act: Activity, text: String) {
+        Toast.makeText(act, text, Toast.LENGTH_SHORT).show()
+    }
+
     private fun showDialog(
         act: Activity,
         question: String,
@@ -85,85 +135,262 @@ object UserAskBridge {
         val d = act.resources.displayMetrics.density
         fun dp(v: Int) = (v * d + 0.5f).toInt()
         val deferred = CompletableDeferred<String>()
-        val box = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(4))
-        }
-        box.addView(TextView(act).apply {
-            text = question
-            textSize = 16f
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, 0, 0, dp(12))
-        })
-        val radioGroup = if (!allowMultiple && options.isNotEmpty()) RadioGroup(act) else null
-        val checks = ArrayList<Pair<CheckBox, String>>()
-        if (options.isNotEmpty()) {
-            if (allowMultiple) {
-                for (opt in options) {
-                    val cb = CheckBox(act).apply {
-                        text = opt
-                        textSize = 15f
-                        setPadding(0, dp(4), 0, dp(4))
-                    }
-                    checks.add(cb to opt)
-                    box.addView(cb)
-                }
-            } else {
-                radioGroup?.orientation = LinearLayout.VERTICAL
-                options.forEachIndexed { idx, opt ->
-                    val rb = RadioButton(act).apply {
-                        id = 1000 + idx
-                        text = opt
-                        textSize = 15f
-                        setPadding(0, dp(4), 0, dp(4))
-                    }
-                    radioGroup?.addView(rb)
-                }
-                radioGroup?.let { box.addView(it) }
-            }
-        }
-        val freeEdit = if (options.isEmpty() || allowFreeText) EditText(act).apply {
-            hint = if (options.isEmpty()) "请输入回答" else "其他补充（可选）"
-            inputType = if (options.isEmpty()) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                else InputType.TYPE_CLASS_TEXT
-            minLines = if (options.isEmpty()) 3 else 1
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-        } else null
-        freeEdit?.let { box.addView(it) }
+        val optionUis = ArrayList<OptionUi>()
+        val selectedIndices = linkedSetOf<Int>()
+        var freeEdit: EditText? = null
+        var submitBtn: TextView? = null
+        var dialog: BottomSheetDialog? = null
 
-        val scroll = ScrollView(act).apply {
-            addView(box, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-        val dialog = AlertDialog.Builder(act)
-            .setTitle("AI 向你提问")
-            .setView(scroll)
-            .setPositiveButton("提交", null)
-            .setNegativeButton("取消", null)
-            .setOnCancelListener { deferred.complete("（用户取消了回答）") }
-            .create()
-        dialog.setCanceledOnTouchOutside(false)
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
-                if (!deferred.isCompleted) deferred.complete("（用户取消了回答）")
-                dialog.dismiss()
-            }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val picked = ArrayList<String>()
-                if (radioGroup != null) {
-                    val checkedId = radioGroup.checkedRadioButtonId
-                    if (checkedId != -1) {
-                        val rb = radioGroup.findViewById<RadioButton>(checkedId)
-                        if (rb != null) picked.add(rb.text.toString())
-                    }
+        fun syncSelectionUi() {
+            optionUis.forEachIndexed { idx, o ->
+                val sel = idx in selectedIndices
+                o.row.background = if (sel) {
+                    roundedStroke(C_SELECTED_BG, dp(15), C_ACCENT, dp(1).coerceAtLeast(1))
+                } else {
+                    roundedStroke(Color.WHITE, dp(15), C_LINE, dp(1).coerceAtLeast(1))
                 }
-                for ((cb, text) in checks) if (cb.isChecked) picked.add(text)
+                o.badge.background = rounded(if (sel) C_ACCENT else C_SOFT, dp(9))
+                o.badge.setTextColor(if (sel) Color.WHITE else C_SUBTEXT)
+                o.check.visibility = if (sel) View.VISIBLE else View.INVISIBLE
+            }
+            val has = selectedIndices.isNotEmpty() || !freeEdit?.text.toString().trim().isNullOrEmpty()
+            submitBtn?.let {
+                it.isEnabled = has
+                it.alpha = if (has) 1f else 0.42f
+            }
+        }
+
+        val root = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            background = topRounded(Color.WHITE, dp(26))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        // 顶部小拖条（装饰；弹窗本身禁止误触下滑关闭）
+        root.addView(FrameLayout(act).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(22))
+            addView(View(act).apply {
+                background = rounded(0xFFDDE0E7.toInt(), dp(2))
+                layoutParams = FrameLayout.LayoutParams(dp(38), dp(4), Gravity.CENTER)
+            })
+        })
+
+        // 标题栏
+        root.addView(LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(2), dp(16), dp(6))
+            addView(TextView(act).apply {
+                text = "✦"
+                textSize = 16f
+                gravity = Gravity.CENTER
+                setTextColor(C_ACCENT)
+                background = rounded(0xFFEEF2FF.toInt(), dp(10))
+                layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+            })
+            addView(LinearLayout(act).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), 0, dp(6), 0)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(act).apply {
+                    text = "AI 向你提问"
+                    textSize = 17f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(C_TEXT)
+                })
+                addView(TextView(act).apply {
+                    text = when {
+                        options.isEmpty() -> "请填写你的回答"
+                        allowMultiple -> "可多选，也可以自定义补充"
+                        else -> "请选择一个选项，也可以自定义补充"
+                    }
+                    textSize = 11.5f
+                    setTextColor(0xFF8A8F9C.toInt())
+                    setPadding(0, dp(2), 0, 0)
+                })
+            })
+            addView(TextView(act).apply {
+                text = "×"
+                textSize = 21f
+                gravity = Gravity.CENTER
+                setTextColor(0xFF8A8F9C.toInt())
+                contentDescription = "拒绝回答"
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+                setOnClickListener {
+                    if (!deferred.isCompleted) deferred.complete("（用户拒绝了回答）")
+                    dialog?.dismiss()
+                }
+            })
+        })
+
+        val scroll = object : ScrollView(act) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val limit = (act.resources.displayMetrics.heightPixels * 0.56f).toInt()
+                    .coerceAtLeast(dp(210))
+                super.onMeasure(widthMeasureSpec,
+                    View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
+            }
+        }.apply {
+            isFillViewport = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        val body = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), dp(8))
+        }
+        body.addView(TextView(act).apply {
+            text = question
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(C_TEXT)
+            setLineSpacing(0f, 1.25f)
+            setPadding(0, dp(2), 0, dp(14))
+        })
+
+        options.forEachIndexed { idx, opt ->
+            val row = LinearLayout(act).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                isClickable = true
+                isFocusable = true
+                contentDescription = "选项 ${idx + 1}：$opt"
+            }
+            val badge = TextView(act).apply {
+                text = (idx + 1).toString()
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            }
+            val textView = TextView(act).apply {
+                text = opt
+                textSize = 15f
+                setTextColor(C_TEXT)
+                setLineSpacing(0f, 1.2f)
+                setPadding(dp(12), 0, dp(6), 0)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val check = TextView(act).apply {
+                text = "✓"
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(C_ACCENT)
+                gravity = Gravity.CENTER
+                visibility = View.INVISIBLE
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+            }
+            row.addView(badge)
+            row.addView(textView)
+            row.addView(check)
+            row.setOnClickListener {
+                if (allowMultiple) {
+                    if (!selectedIndices.add(idx)) selectedIndices.remove(idx)
+                } else {
+                    selectedIndices.clear()
+                    selectedIndices.add(idx)
+                }
+                syncSelectionUi()
+            }
+            val ui = OptionUi(opt, row, badge, check)
+            optionUis.add(ui)
+            body.addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) })
+        }
+
+        if (options.isNotEmpty()) {
+            body.addView(TextView(act).apply {
+                text = "自定义补充"
+                textSize = 12f
+                setTextColor(C_SUBTEXT)
+                setPadding(dp(2), dp(4), 0, dp(6))
+            })
+        }
+
+        val edit = EditText(act).apply {
+            hint = when {
+                options.isEmpty() -> "请输入回答…"
+                allowFreeText -> "其他补充（可选）"
+                else -> "自定义补充（可选）"
+            }
+            textSize = 15f
+            setTextColor(C_TEXT)
+            setHintTextColor(0xFFA3A8B5.toInt())
+            background = roundedStroke(0xFFF7F8FA.toInt(), dp(14), C_LINE, dp(1).coerceAtLeast(1))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            gravity = Gravity.TOP or Gravity.START
+            if (options.isEmpty()) {
+                minLines = 4
+                maxLines = 7
+            } else {
+                minLines = 1
+                maxLines = 3
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) { syncSelectionUi() }
+            })
+        }
+        freeEdit = edit
+        body.addView(edit)
+        scroll.addView(body, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(scroll)
+
+        // 底部按钮区
+        root.addView(View(act).apply {
+            setBackgroundColor(0xFFF0F1F5.toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply {
+                topMargin = dp(2)
+            }
+        })
+        val actions = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(20))
+        }
+        val refuseBtn = TextView(act).apply {
+            text = "拒绝"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF565B68.toInt())
+            background = roundedStroke(Color.WHITE, dp(14), C_LINE, dp(1).coerceAtLeast(1))
+            isClickable = true
+            isFocusable = true
+            minHeight = dp(48)
+            setPadding(0, dp(13), 0, dp(13))
+            setOnClickListener {
+                if (!deferred.isCompleted) deferred.complete("（用户拒绝了回答）")
+                dialog?.dismiss()
+            }
+        }
+        val submit = TextView(act).apply {
+            text = "提交"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = rounded(C_ACCENT, dp(14))
+            isClickable = true
+            isFocusable = true
+            minHeight = dp(48)
+            setPadding(0, dp(13), 0, dp(13))
+            setOnClickListener {
+                val picked = selectedIndices.sorted().map { optionUis[it].text }
                 val free = freeEdit?.text?.toString()?.trim().orEmpty()
                 if (picked.isEmpty() && free.isEmpty()) {
-                    freeEdit?.error = "请选择或填写回答"
-                    if (freeEdit == null) {
-                        // 纯选项题没选时用 Toast 提示
-                        android.widget.Toast.makeText(act, "请先选择一个选项", android.widget.Toast.LENGTH_SHORT).show()
-                    }
+                    toast(act, "请先选择或填写回答")
                     return@setOnClickListener
                 }
                 val answer = buildString {
@@ -174,11 +401,41 @@ object UserAskBridge {
                     }
                 }
                 if (!deferred.isCompleted) deferred.complete(answer)
-                dialog.dismiss()
+                dialog?.dismiss()
             }
         }
-        dialog.show()
-        return PendingAsk(dialog, deferred)
+        submitBtn = submit
+        actions.addView(refuseBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        actions.addView(View(act).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(10), 1)
+        })
+        actions.addView(submit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(actions)
+
+        val dlg = BottomSheetDialog(act)
+        dialog = dlg
+        dlg.setContentView(root)
+        dlg.setCanceledOnTouchOutside(false)
+        dlg.setOnCancelListener {
+            if (!deferred.isCompleted) deferred.complete("（用户拒绝了回答）")
+        }
+        dlg.setOnShowListener {
+            try {
+                val sheet = dlg.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+                if (sheet != null) {
+                    sheet.setBackgroundColor(Color.TRANSPARENT)
+                    sheet.layoutParams?.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    val behavior = BottomSheetBehavior.from(sheet)
+                    behavior.state = BottomSheetBehavior.STATE_EXPANDED
+                    behavior.skipCollapsed = true
+                    behavior.isDraggable = false
+                }
+                dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            } catch (_: Exception) {}
+        }
+        dlg.show()
+        syncSelectionUi()
+        return PendingAsk(dlg, deferred)
     }
 }
 
@@ -241,7 +498,7 @@ object FilePresenter {
             }
             act.startActivity(Intent.createChooser(intent, "打开 ${file.name}"))
         } catch (e: Exception) {
-            android.widget.Toast.makeText(act, "无法打开：${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+            Toast.makeText(act, "无法打开：${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -263,7 +520,7 @@ object FilePresenter {
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             act.startActivity(Intent.createChooser(intent, "分享文件"))
         } catch (e: Exception) {
-            android.widget.Toast.makeText(act, "无法分享：${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+            Toast.makeText(act, "无法分享：${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
