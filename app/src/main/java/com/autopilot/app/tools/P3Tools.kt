@@ -301,7 +301,8 @@ object P3Tools {
                                     step.maxRounds ?: defaultRounds,
                                     step.tools ?: globalTools,
                                     parent = null,
-                                    runNow = true
+                                    runNow = true,
+                                    ownerSessionId = originSession
                                 )
                                 try { AgentRepo.addLink(ctx.app, originSession, a.sessionId, "WORKFLOW") } catch (_: Exception) {}
                                 running[step.id] = StepRun(a)

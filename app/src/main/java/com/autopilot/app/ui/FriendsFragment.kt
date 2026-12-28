@@ -3,7 +3,6 @@ package com.autopilot.app.ui
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.util.Log
 import android.os.Handler
@@ -53,6 +52,11 @@ class FriendsFragment : Fragment() {
     private lateinit var adapter: FriendAdapter
     private val handler = Handler(Looper.getMainLooper())
     private var items: List<FriendItem> = emptyList()
+    private var allItems: List<FriendItem> = emptyList()
+    private var roleFilter = 0 // 0=全部 1=主智能体 2=子代理
+    private var roleAllChip: TextView? = null
+    private var roleMainChip: TextView? = null
+    private var roleSubChip: TextView? = null
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -65,18 +69,18 @@ class FriendsFragment : Fragment() {
         val ctx = requireContext()
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Mono.BG)
+            setBackgroundColor(Ui.bgColor(ctx))
         }
 
         val bar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Ui.dp(ctx, 20), Ui.dp(ctx, 14), Ui.dp(ctx, 12), Ui.dp(ctx, 6))
+            setPadding(Ui.dp(ctx, 20), Ui.dp(ctx, 18), Ui.dp(ctx, 14), Ui.dp(ctx, 6))
         }
         bar.addView(TextView(ctx).apply {
             text = "好友"
-            textSize = 22f
-            setTextColor(Mono.FG)
+            textSize = 24f
+            setTextColor(Ui.textColor(ctx))
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -85,12 +89,16 @@ class FriendsFragment : Fragment() {
         root.addView(bar)
 
         root.addView(statusRow(ctx))
+        root.addView(roleRow(ctx))
         root.addView(agentSummary(ctx))
 
         recycler = RecyclerView(ctx).apply {
             layoutManager = LinearLayoutManager(ctx)
             clipToPadding = false
-            setPadding(0, Ui.dp(ctx, 4), 0, Ui.dp(ctx, 24))
+            clipChildren = false
+            setPadding(0, Ui.dp(ctx, 2), 0, Ui.dp(ctx, 24))
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
         adapter = FriendAdapter()
         recycler.adapter = adapter
@@ -115,26 +123,78 @@ class FriendsFragment : Fragment() {
     private fun iconButton(ctx: android.content.Context, text: String, onClick: () -> Unit) =
         TextView(ctx).apply {
             this.text = text
-            textSize = 18f
-            setTextColor(Mono.FG)
+            textSize = 17f
+            setTextColor(Ui.textColor(ctx))
             gravity = Gravity.CENTER
-            setPadding(Ui.dp(ctx, 10), Ui.dp(ctx, 6), Ui.dp(ctx, 10), Ui.dp(ctx, 6))
-            setOnClickListener { onClick() }
+            setPadding(Ui.dp(ctx, 9), Ui.dp(ctx, 7), Ui.dp(ctx, 9), Ui.dp(ctx, 7))
+            background = Ui.rounded(ctx, Ui.cardColor(ctx), 16, 0x18000000, 1)
+            elevation = Ui.dpf(ctx, 1f).toFloat()
+            Ui.clickable(this) { onClick() }
         }
 
     private fun statusRow(ctx: android.content.Context): View {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 2), Ui.dp(ctx, 16), Ui.dp(ctx, 6))
+            setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 4), Ui.dp(ctx, 16), Ui.dp(ctx, 4))
         }
+        val hasModel = Store.defaultModelId() != null
         row.addView(chip(ctx, "无障碍", AutomationService.isRunning()) { openAccessibility() }, weight())
         row.addView(chip(ctx, "悬浮权限", Settings.canDrawOverlays(ctx)) { openOverlay() }, weight())
         row.addView(chip(ctx, "所有文件", AllFilesAccess.hasAccess(ctx)) { AllFilesAccess.request(requireActivity()) }, weight())
-        val hasModel = Store.defaultModelId() != null
         row.addView(chip(ctx, "模型", hasModel) {
             if (!hasModel) toast("请先到「模型」页添加一个模型")
         }, weight())
         return row
+    }
+
+    private fun roleRow(ctx: android.content.Context): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 2), Ui.dp(ctx, 16), Ui.dp(ctx, 2))
+        }
+        fun addChip(initial: String, filter: Int): TextView {
+            val tv = TextView(ctx).apply {
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setPadding(Ui.dp(ctx, 6), Ui.dp(ctx, 8), Ui.dp(ctx, 6), Ui.dp(ctx, 8))
+                Ui.clickable(this) {
+                    roleFilter = filter
+                    applyFilter()
+                }
+            }
+            row.addView(tv, weight())
+            return tv
+        }
+        roleAllChip = addChip("全部", 0)
+        roleMainChip = addChip("主智能体", 1)
+        roleSubChip = addChip("子代理", 2)
+        refreshRoleChips()
+        return row
+    }
+
+    private fun refreshRoleChips() {
+        val ctx = context ?: return
+        val mainCount = allItems.count { it.agent == null }
+        val subCount = allItems.count { it.agent != null }
+        val total = allItems.size
+        val list = listOf(
+            Triple(roleAllChip, "全部 $total", 0),
+            Triple(roleMainChip, "主智能体 $mainCount", 1),
+            Triple(roleSubChip, "子代理 $subCount", 2)
+        )
+        for ((tv, label, filter) in list) {
+            val chip = tv ?: continue
+            val selected = roleFilter == filter
+            chip.text = label
+            chip.setTextColor(if (selected) 0xFFFFFFFF.toInt() else Ui.textColor(ctx, true))
+            chip.background = Ui.rounded(
+                ctx,
+                if (selected) Ui.ACCENT else Ui.cardColor(ctx),
+                12,
+                if (selected) 0 else 0x18000000,
+                1
+            )
+        }
     }
 
     private fun weight() = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -145,31 +205,31 @@ class FriendsFragment : Fragment() {
             text = "$label ${if (ok) "✓" else "!"}"
             textSize = 12f
             gravity = Gravity.CENTER
-            setPadding(Ui.dp(ctx, 6), Ui.dp(ctx, 8), Ui.dp(ctx, 6), Ui.dp(ctx, 8))
-            setTextColor(if (ok) Mono.FG else Mono.GREY_MID)
-            background = Mono.box(ctx, Mono.BG, 10, if (ok) Mono.FG else Mono.LINE, 1)
-            setOnClickListener { onClick() }
+            setPadding(Ui.dp(ctx, 4), Ui.dp(ctx, 9), Ui.dp(ctx, 4), Ui.dp(ctx, 9))
+            setTextColor(if (ok) Ui.ACCENT else Ui.textColor(ctx, true))
+            background = Ui.rounded(
+                ctx,
+                Ui.cardColor(ctx),
+                12,
+                if (ok) 0x334F6BFF else 0x22808080,
+                1
+            )
+            elevation = Ui.dpf(ctx, 1f).toFloat()
+            Ui.clickable(this) { onClick() }
         }
 
     private fun agentSummary(ctx: android.content.Context): View {
-        val card = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 12), Ui.dp(ctx, 14), Ui.dp(ctx, 12))
-            background = Mono.box(ctx, Mono.BG, 8, Mono.FG, 1)
-        }
-        card.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { setMargins(Ui.dp(ctx, 16), Ui.dp(ctx, 2), Ui.dp(ctx, 16), Ui.dp(ctx, 6)) }
+        val card = Ui.card(ctx, padding = 14, elevationDp = 1.5f)
         val title = TextView(ctx).apply {
             text = "智能体工作台"
-            textSize = 14f
-            setTextColor(Mono.FG)
+            textSize = 15f
+            setTextColor(Ui.textColor(ctx))
             setTypeface(null, Typeface.BOLD)
         }
         val desc = TextView(ctx).apply {
-            text = "运行 ${AgentRuntime.runningCount} · 排队 ${AgentRuntime.queueDepth} · 点底部「群聊」可建群协作"
+            text = "主智能体 ${allItems.count { it.agent == null }} · 子代理 ${allItems.count { it.agent != null }} · 运行 ${AgentRuntime.runningCount} · 排队 ${AgentRuntime.queueDepth}"
             textSize = 12f
-            setTextColor(Mono.GREY_MID)
+            setTextColor(Ui.textColor(ctx, true))
             setPadding(0, Ui.dp(ctx, 4), 0, 0)
         }
         card.addView(title)
@@ -191,9 +251,34 @@ class FriendsFragment : Fragment() {
                 )
             }.sortedWith(compareByDescending<FriendItem> { it.pinned }.thenByDescending { it.time })
             withContext(Dispatchers.Main) {
-                items = list
-                adapter.setData(list)
+                if (!isAdded || view == null) return@withContext
+                allItems = list
+                applyFilter()
             }
+        }
+    }
+
+    private fun applyFilter() {
+        if (!isAdded || view == null) return
+        val list = when (roleFilter) {
+            1 -> allItems.filter { it.agent == null }
+            2 -> allItems.filter { it.agent != null }
+            else -> allItems
+        }
+        items = list
+        if (::adapter.isInitialized) adapter.setData(list)
+        refreshRoleChips()
+        refreshSummaryCounts()
+    }
+
+    private fun refreshSummaryCounts() {
+        val ctx = context ?: return
+        val root = view as? LinearLayout ?: return
+        if (root.childCount > 0) {
+            val bar = root.getChildAt(0)
+            val card = root.getChildAt(3) as? LinearLayout ?: return
+            val desc = card.getChildAt(1) as? TextView ?: return
+            desc.text = "主智能体 ${allItems.count { it.agent == null }} · 子代理 ${allItems.count { it.agent != null }} · 运行 ${AgentRuntime.runningCount} · 排队 ${AgentRuntime.queueDepth}"
         }
     }
 
@@ -358,30 +443,42 @@ class FriendsFragment : Fragment() {
             notifyDataSetChanged()
         }
 
-        inner class VH(val row: View) : RecyclerView.ViewHolder(row) {
-            val avatar: TextView = row.findViewWithTag("avatar")
-            val name: TextView = row.findViewWithTag("name")
-            val badge: TextView = row.findViewWithTag("badge")
-            val spinner: ProgressBar = row.findViewWithTag("spinner")
-            val status: TextView = row.findViewWithTag("status")
-            val last: TextView = row.findViewWithTag("last")
-            val time: TextView = row.findViewWithTag("time")
+        inner class VH(val outer: View, val row: View) : RecyclerView.ViewHolder(outer) {
+            val avatar: TextView = outer.findViewWithTag("avatar")
+            val name: TextView = outer.findViewWithTag("name")
+            val badge: TextView = outer.findViewWithTag("badge")
+            val spinner: ProgressBar = outer.findViewWithTag("spinner")
+            val status: TextView = outer.findViewWithTag("status")
+            val last: TextView = outer.findViewWithTag("last")
+            val time: TextView = outer.findViewWithTag("time")
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val ctx = parent.context
+            val outer = FrameLayout(ctx).apply {
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(Ui.dp(ctx, 16), Ui.dp(ctx, 5), Ui.dp(ctx, 16), Ui.dp(ctx, 5)) }
+                clipChildren = false
+            }
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 10), Ui.dp(ctx, 16), Ui.dp(ctx, 10))
+                setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 12), Ui.dp(ctx, 14), Ui.dp(ctx, 12))
+                background = Ui.rounded(ctx, Ui.cardColor(ctx), 16, 0x14000000, 1)
+                elevation = Ui.dpf(ctx, 2f).toFloat()
+                isClickable = true
             }
+            outer.addView(row, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             val avatar = TextView(ctx).apply {
                 tag = "avatar"
                 gravity = Gravity.CENTER
-                textSize = 16f
-                setTextColor(Mono.FG)
+                textSize = 17f
+                setTextColor(Ui.ACCENT)
+                setTypeface(null, Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(Ui.dp(ctx, 44), Ui.dp(ctx, 44))
-                background = Mono.box(ctx, Mono.BG, 22, Mono.FG, 1)
+                background = Ui.rounded(ctx, 0x1A4F6BFF, 22)
             }
             row.addView(avatar)
             val mid = LinearLayout(ctx).apply {
@@ -390,45 +487,40 @@ class FriendsFragment : Fragment() {
             }
             val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             top.addView(TextView(ctx).apply {
-                tag = "name"; textSize = 15f; setTextColor(Mono.FG); setTypeface(null, Typeface.BOLD)
+                tag = "name"; textSize = 15f; setTextColor(Ui.textColor(ctx)); setTypeface(null, Typeface.BOLD)
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
             top.addView(TextView(ctx).apply {
-                tag = "badge"; text = "[子代理]"; textSize = 10f
-                setTextColor(Mono.GREY_MID)
-                setPadding(Ui.dp(ctx, 4), 0, Ui.dp(ctx, 4), 0)
+                tag = "badge"; text = "子代理"; textSize = 10f
+                setTextColor(Ui.ACCENT)
+                gravity = Gravity.CENTER
+                setPadding(Ui.dp(ctx, 7), Ui.dp(ctx, 2), Ui.dp(ctx, 7), Ui.dp(ctx, 2))
+                background = Ui.rounded(ctx, 0x1A4F6BFF, 9)
             })
             top.addView(ProgressBar(ctx).apply {
                 tag = "spinner"; isIndeterminate = true
-                indeterminateTintList = android.content.res.ColorStateList.valueOf(Mono.FG)
-                layoutParams = LinearLayout.LayoutParams(Ui.dp(ctx, 14), Ui.dp(ctx, 14))
+                indeterminateTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(ctx, 14), Ui.dp(ctx, 14)).apply {
+                    marginStart = Ui.dp(ctx, 4)
+                }
                 visibility = View.GONE
             })
             mid.addView(top)
             mid.addView(TextView(ctx).apply {
-                tag = "last"; textSize = 12f; setTextColor(Mono.GREY_MID)
+                tag = "last"; textSize = 12f; setTextColor(Ui.textColor(ctx, true))
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-                setPadding(0, Ui.dp(ctx, 3), 0, 0)
+                setPadding(0, Ui.dp(ctx, 4), 0, 0)
             })
             mid.addView(TextView(ctx).apply {
-                tag = "status"; textSize = 10f; setTextColor(Mono.GREY_MID)
-                setPadding(0, Ui.dp(ctx, 2), 0, 0)
+                tag = "status"; textSize = 10f; setTextColor(Ui.ACCENT)
+                setPadding(0, Ui.dp(ctx, 3), 0, 0)
             })
             row.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(TextView(ctx).apply {
-                tag = "time"; textSize = 11f; setTextColor(Mono.GREY)
+                tag = "time"; textSize = 11f; setTextColor(Ui.textColor(ctx, true))
             })
-            val wrap = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-            wrap.addView(row, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            wrap.addView(android.view.View(ctx).apply {
-                setBackgroundColor(Mono.LINE)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 1)
-                ).apply { marginStart = Ui.dp(ctx, 72) }
-            })
-            return VH(wrap)
+            return VH(outer, row)
         }
 
         override fun getItemCount() = data.size
@@ -441,8 +533,7 @@ class FriendsFragment : Fragment() {
             holder.badge.visibility = if (a != null) View.VISIBLE else View.GONE
             val reallyRunning = a != null &&
                 (com.autopilot.app.agent.AgentRuntime.isRunning(a.id) || a.status == "QUEUED")
-            val running = reallyRunning
-            holder.spinner.visibility = if (running) View.VISIBLE else View.GONE
+            holder.spinner.visibility = if (reallyRunning) View.VISIBLE else View.GONE
             holder.status.text = when {
                 reallyRunning -> "运行中 ${a?.usedRounds}/${a?.maxRounds}"
                 else -> when (a?.status) {
@@ -458,12 +549,12 @@ class FriendsFragment : Fragment() {
             holder.status.visibility = if (holder.status.text.isEmpty()) View.GONE else View.VISIBLE
             holder.last.text = item.last.ifBlank { a?.task ?: "点击进入对话" }
             holder.time.text = fmt(item.time)
+            Ui.jelly(holder.row)
             holder.row.setOnClickListener {
                 if (a != null) {
                     startActivity(Intent(requireContext(), AgentDetailActivity::class.java)
                         .putExtra("agent_id", a.id))
                 } else {
-
                     Log.d("Nav", "[FRIEND_CLICK] sessionId=${item.sessionId} title=${item.title}")
                     ChatStore.setActive(requireContext(), item.sessionId)
                     startActivity(

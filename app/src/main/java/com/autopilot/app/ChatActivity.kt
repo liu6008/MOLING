@@ -9,8 +9,14 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -22,6 +28,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -38,14 +45,18 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.lifecycleScope
+import com.autopilot.app.agent.AgentRuntime
 import com.autopilot.app.ai.AgentLoop
 import com.autopilot.app.ai.LlmClient
 import com.autopilot.app.core.ScheduleManager
+import com.autopilot.app.core.UserAskBridge
 import com.autopilot.app.data.ChatStore
 import com.autopilot.app.data.ModelConfig
 import com.autopilot.app.data.Store
+import com.autopilot.app.engine.TaskEngine
 import com.autopilot.app.ui.ScheduleActivity
 import com.autopilot.app.ui.ScheduleAiDialog
+import com.autopilot.app.ui.Ui
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,6 +105,7 @@ class ChatActivity : AppCompatActivity() {
     private lateinit var modelLabel: TextView
     private lateinit var titleLabel: TextView
     private lateinit var btnPause: TextView
+    private lateinit var btnStopAll: TextView
     private var currentModel: ModelConfig? = null
     private var conversation: Conversation? = null
     private var sending = false
@@ -350,14 +362,34 @@ class ChatActivity : AppCompatActivity() {
         col.setOnClickListener { showModelPicker() }
         bar.addView(col)
 
-        btnPause = TextView(this).apply {
-            text = "⏸"
-            textSize = 18f
-            setTextColor(0xFF8A8F9C.toInt())
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+        // 彻底终止：白底黑边药丸，44dp 高，与右侧圆形按钮齐平
+        btnStopAll = TextView(this).apply {
+            text = "彻底终止"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.BLACK)
+            setPadding(dp(14), 0, dp(14), 0)
             gravity = Gravity.CENTER
+            background = Ui.rounded(this@ChatActivity, Color.WHITE, 22, Color.BLACK, 1)
+            contentDescription = "彻底终止任务"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)
+            ).apply { marginEnd = dp(6) }
             visibility = View.GONE
-            setOnClickListener { togglePause() }
+            Ui.clickable(this) { hardStopAll() }
+        }
+        bar.addView(btnStopAll)
+
+        // 暂停 / 继续：44dp 正圆，图标用 Canvas 画（两条圆角竖杠 / 右向圆角三角），不再用文字竖杠
+        btnPause = TextView(this).apply {
+            text = ""
+            setPadding(0, 0, 0, 0)
+            gravity = Gravity.CENTER
+            background = pauseBackground(false)
+            contentDescription = "暂停"
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(4) }
+            visibility = View.GONE
+            Ui.clickable(this) { togglePause() }
         }
         bar.addView(btnPause)
 
@@ -685,13 +717,63 @@ class ChatActivity : AppCompatActivity() {
         if (!AgentLoop.isRunning) { toast("当前没有执行中的任务"); return }
         if (AgentLoop.isPaused) {
             AgentLoop.resume()
-            btnPause.text = "⏸"
-            btnPause.setTextColor(0xFF8A8F9C.toInt())
+            renderPauseButton(false)
         } else {
             AgentLoop.pause()
-            btnPause.text = "▶"
-            btnPause.setTextColor(0xFF8A8F9C.toInt())
+            renderPauseButton(true)
         }
+    }
+
+    private fun renderPauseButton(paused: Boolean) {
+        btnPause.contentDescription = if (paused) "继续" else "暂停"
+        btnPause.background = pauseBackground(paused)
+        btnPause.animate().cancel()
+        btnPause.rotation = 0f
+        btnPause.animate()
+            .rotationBy(360f)
+            .scaleX(0.84f).scaleY(0.84f)
+            .setDuration(150)
+            .withEndAction {
+                btnPause.animate()
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(260)
+                    .setInterpolator(OvershootInterpolator(2.4f))
+                    .start()
+            }
+            .start()
+    }
+
+    /** 暂停/继续按钮的底 + 矢量图标：44dp 圆内画 20dp 图形，未暂停白底黑图标，暂停后黑底白图标。 */
+    private fun pauseBackground(paused: Boolean): Drawable {
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (paused) Color.BLACK else Color.WHITE)
+            setStroke(dp(1).coerceAtLeast(1), Color.BLACK)
+        }
+        val layers = LayerDrawable(
+            arrayOf(bg, PausePlayIcon(paused, if (paused) Color.WHITE else Color.BLACK))
+        )
+        val inset = dp(12)
+        layers.setLayerInset(1, inset, inset, inset, inset)
+        return layers
+    }
+
+    /** 彻底终止：主聊天任务、工作流任务、所有子智能体和待回答弹窗全部停掉。 */
+    private fun hardStopAll() {
+        try { AgentLoop.abort() } catch (_: Exception) {}
+        try {
+            com.autopilot.app.engine.TaskEngine.stop()
+            com.autopilot.app.engine.TaskEngine.cancelJob()
+        } catch (_: Exception) {}
+        try { AgentRuntime.stopAll(applicationContext) } catch (_: Exception) {}
+        try { UserAskBridge.cancelPending() } catch (_: Exception) {}
+        sending = false
+        try { btnPause.visibility = View.GONE } catch (_: Exception) {}
+        try { btnStopAll.visibility = View.GONE } catch (_: Exception) {}
+        try { removeThinking() } catch (_: Exception) {}
+        try { finishStatChip("■ 已彻底终止") } catch (_: Exception) {}
+        try { com.autopilot.app.ui.FloatingStatus.onError() } catch (_: Exception) {}
+        toast("已彻底终止当前任务和所有运行中的智能体")
     }
 
     private fun textButton(s: String, size: Int, bold: Boolean = false, color: Int = 0xFF1A1C25.toInt(), onClick: () -> Unit): TextView =
@@ -2235,8 +2317,8 @@ class ChatActivity : AppCompatActivity() {
         saveConversation()
 
         btnPause.visibility = View.VISIBLE
-        btnPause.text = "⏸"
-        btnPause.setTextColor(0xFF8A8F9C.toInt())
+        btnStopAll.visibility = View.VISIBLE
+        renderPauseButton(false)
 
         startStatChip()
 
@@ -2369,12 +2451,10 @@ class ChatActivity : AppCompatActivity() {
                         currentReasoningBubble = null
                     }
                     override fun onPaused() {
-                        btnPause.text = "▶"
-                        btnPause.setTextColor(0xFF8A8F9C.toInt())
+                        renderPauseButton(true)
                     }
                     override fun onResumed() {
-                        btnPause.text = "⏸"
-                        btnPause.setTextColor(0xFF8A8F9C.toInt())
+                        renderPauseButton(false)
                     }
                     override fun onFinished() {
                         compressing = false
@@ -2401,10 +2481,12 @@ class ChatActivity : AppCompatActivity() {
                         currentReasoningBubble = null
                         sending = false
                         removeThinking()
-                        finishStatChip("✓ 完成")
-                        com.autopilot.app.ui.FloatingStatus.onDone()
+                        finishStatChip(if (AgentLoop.lastHardStopped) "■ 已彻底终止" else "✓ 完成")
+                        if (AgentLoop.lastHardStopped) com.autopilot.app.ui.FloatingStatus.onError()
+                        else com.autopilot.app.ui.FloatingStatus.onDone()
                         hiddenToolLines.clear()
                         btnPause.visibility = View.GONE
+                        btnStopAll.visibility = View.GONE
                         saveConversation()
                         // 刚流式输出的消息也要支持长按菜单（复制/选文本/重新生成/朗读）
                         if (finalBubble != null && finalMsgIndex >= 0 && finalText.isNotBlank()) {
@@ -2575,4 +2657,65 @@ class ChatActivity : AppCompatActivity() {
     private fun toast(s: String) {
         android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show()
     }
+}
+
+/** 暂停（两条圆角竖杠）/ 继续（右向圆角三角）图标，尺寸跟随 Drawable bounds。 */
+private class PausePlayIcon(
+    private val paused: Boolean,
+    iconColor: Int
+) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = iconColor
+        style = Paint.Style.FILL
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.width() <= 0 || b.height() <= 0) return
+        val w = b.width().toFloat()
+        val h = b.height().toFloat()
+        val cx = b.exactCenterX()
+        val cy = b.exactCenterY()
+        if (paused) {
+            val barW = w * 0.24f
+            val barH = h * 0.66f
+            val gap = w * 0.18f
+            val r = barW / 2f
+            val top = cy - barH / 2f
+            val bottom = cy + barH / 2f
+            val left1 = cx - gap / 2f - barW
+            paint.style = Paint.Style.FILL
+            canvas.drawRoundRect(left1, top, left1 + barW, bottom, r, r, paint)
+            val left2 = cx + gap / 2f
+            canvas.drawRoundRect(left2, top, left2 + barW, bottom, r, r, paint)
+        } else {
+            val halfH = h * 0.36f
+            val x0 = cx - w * 0.20f
+            val x1 = cx + w * 0.30f
+            val path = Path().apply {
+                moveTo(x0, cy - halfH)
+                lineTo(x1, cy)
+                lineTo(x0, cy + halfH)
+                close()
+            }
+            paint.style = Paint.Style.FILL_AND_STROKE
+            paint.strokeWidth = w * 0.16f
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
+        paint.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    @Deprecated("Deprecated in Drawable")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }

@@ -13,7 +13,7 @@ class SimpleAdapter<T>(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = androidx.constraintlayout.widget.ConstraintLayout(parent.context)
-        v.layoutParams = ViewGroup.LayoutParams(
+        v.layoutParams = RecyclerView.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         return VH(v)
     }

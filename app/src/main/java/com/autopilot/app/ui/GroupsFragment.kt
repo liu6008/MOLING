@@ -3,8 +3,6 @@ package com.autopilot.app.ui
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +11,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -43,54 +42,58 @@ class GroupsFragment : Fragment() {
         val ctx = requireContext()
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Mono.BG)
+            setBackgroundColor(Ui.bgColor(ctx))
         }
 
         val bar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Mono.BG)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Mono.dp(ctx, 48))
-            setPadding(Mono.dp(ctx, 16), 0, Mono.dp(ctx, 8), 0)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 60))
+            setPadding(Ui.dp(ctx, 20), Ui.dp(ctx, 6), Ui.dp(ctx, 14), Ui.dp(ctx, 4))
         }
         bar.addView(TextView(ctx).apply {
             text = "群聊"
-            textSize = 17f
+            textSize = 24f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Mono.FG)
+            setTextColor(Ui.textColor(ctx))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         bar.addView(TextView(ctx).apply {
             text = "＋"
-            textSize = 20f
+            textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Mono.FG)
+            setTextColor(Ui.textColor(ctx))
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(Mono.dp(ctx, 40), ViewGroup.LayoutParams.MATCH_PARENT)
-            setOnClickListener { createGroup() }
+            background = Ui.rounded(ctx, Ui.cardColor(ctx), 16, 0x18000000, 1)
+            elevation = Ui.dpf(ctx, 1f).toFloat()
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(ctx, 36), Ui.dp(ctx, 36))
+            Ui.clickable(this) { createGroup() }
         })
         root.addView(bar)
-        root.addView(Mono.dividerView(ctx))
 
         val recycler = RecyclerView(ctx).apply {
             layoutManager = LinearLayoutManager(ctx)
-            setBackgroundColor(Mono.BG)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            clipToPadding = false
+            clipChildren = false
+            setPadding(0, Ui.dp(ctx, 4), 0, Ui.dp(ctx, 24))
             minimumHeight = 0
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
         adapter = GroupAdapter()
         recycler.adapter = adapter
-        val wrap = android.widget.FrameLayout(ctx)
-        wrap.addView(recycler, android.widget.FrameLayout.LayoutParams(
+        val wrap = FrameLayout(ctx)
+        wrap.addView(recycler, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         emptyView = TextView(ctx).apply {
             text = "还没有群聊\n点右上角 ＋ 新建一个，进群后再邀请成员"
             textSize = 14f
-            setTextColor(Mono.GREY)
+            setTextColor(Ui.textColor(ctx, true))
             gravity = Gravity.CENTER
             setLineSpacing(0f, 1.5f)
             visibility = View.GONE
         }
-        wrap.addView(emptyView, android.widget.FrameLayout.LayoutParams(
+        wrap.addView(emptyView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(wrap, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -136,7 +139,6 @@ class GroupsFragment : Fragment() {
         val nameInput = EditText(ctx).apply {
             hint = "给群聊起个名字"
             textSize = 15f
-            setPadding(Mono.dp(ctx, 12), Mono.dp(ctx, 8), Mono.dp(ctx, 12), Mono.dp(ctx, 8))
         }
         AlertDialog.Builder(ctx).setTitle("新建群聊").setView(nameInput)
             .setMessage("先建群，进群后点右上角 ⋯ → 邀请成员。")
@@ -182,33 +184,35 @@ class GroupsFragment : Fragment() {
         private var data: List<GroupItem> = emptyList()
         fun setData(d: List<GroupItem>) { data = d; notifyDataSetChanged() }
 
-        inner class VH(row: View) : RecyclerView.ViewHolder(row) {
-            val avatar: GroupAvatarView = row.findViewWithTag("avatar")
-            val name: TextView = row.findViewWithTag("name")
-            val preview: TextView = row.findViewWithTag("preview")
-            val time: TextView = row.findViewWithTag("time")
+        inner class VH(outer: View, val card: View) : RecyclerView.ViewHolder(outer) {
+            val avatar: GroupAvatarView = outer.findViewWithTag("avatar")
+            val name: TextView = outer.findViewWithTag("name")
+            val preview: TextView = outer.findViewWithTag("preview")
+            val time: TextView = outer.findViewWithTag("time")
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val ctx = parent.context
-            val col = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                isClickable = true
-                background = pressBackground()
+            val outer = FrameLayout(ctx).apply {
                 layoutParams = RecyclerView.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(Ui.dp(ctx, 16), Ui.dp(ctx, 5), Ui.dp(ctx, 16), Ui.dp(ctx, 5)) }
+                clipChildren = false
             }
-            val row = LinearLayout(ctx).apply {
+            val card = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(Mono.dp(ctx, 16), Mono.dp(ctx, 14), Mono.dp(ctx, 16), Mono.dp(ctx, 14))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Mono.dp(ctx, 76))
+                isClickable = true
+                setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 13), Ui.dp(ctx, 14), Ui.dp(ctx, 13))
+                background = Ui.rounded(ctx, Ui.cardColor(ctx), 16, 0x14000000, 1)
+                elevation = Ui.dpf(ctx, 2f).toFloat()
             }
-            row.addView(GroupAvatarView(ctx).apply {
+            outer.addView(card, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            card.addView(GroupAvatarView(ctx).apply {
                 tag = "avatar"
-                layoutParams = LinearLayout.LayoutParams(Mono.dp(ctx, 48), Mono.dp(ctx, 48)).apply {
-                    marginEnd = Mono.dp(ctx, 12)
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(ctx, 48), Ui.dp(ctx, 48)).apply {
+                    marginEnd = Ui.dp(ctx, 12)
                 }
             })
             val body = LinearLayout(ctx).apply {
@@ -223,31 +227,30 @@ class GroupsFragment : Fragment() {
             }
             top.addView(TextView(ctx).apply {
                 tag = "name"
-                textSize = 16f
-                setTextColor(Mono.FG)
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Ui.textColor(ctx))
                 maxLines = 1
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
             top.addView(TextView(ctx).apply {
                 tag = "time"
-                textSize = 12f
-                setTextColor(Mono.GREY)
+                textSize = 11f
+                setTextColor(Ui.textColor(ctx, true))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = Mono.dp(ctx, 8) }
+                ).apply { marginStart = Ui.dp(ctx, 8) }
             })
             body.addView(top)
             body.addView(TextView(ctx).apply {
                 tag = "preview"
-                textSize = 14f
-                setTextColor(Mono.GREY)
+                textSize = 12f
+                setTextColor(Ui.textColor(ctx, true))
                 maxLines = 1
-                setPadding(0, Mono.dp(ctx, 5), 0, 0)
+                setPadding(0, Ui.dp(ctx, 5), 0, 0)
             })
-            row.addView(body)
-            col.addView(row)
-            col.addView(Mono.dividerView(ctx, 76))
-            return VH(col)
+            card.addView(body)
+            return VH(outer, card)
         }
 
         override fun getItemCount() = data.size
@@ -266,16 +269,11 @@ class GroupsFragment : Fragment() {
                     android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE).toString()
                 else -> ""
             }
-            holder.itemView.setOnClickListener {
+            Ui.jelly(holder.card)
+            holder.card.setOnClickListener {
                 startActivity(Intent(requireContext(), GroupChatActivity::class.java).putExtra("group_id", g.id))
             }
-            holder.itemView.setOnLongClickListener { confirmDissolve(g.id, g.name); true }
+            holder.card.setOnLongClickListener { confirmDissolve(g.id, g.name); true }
         }
-
-        private fun pressBackground(): StateListDrawable =
-            StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(Mono.PRESS))
-                addState(intArrayOf(), ColorDrawable(Mono.BG))
-            }
     }
 }

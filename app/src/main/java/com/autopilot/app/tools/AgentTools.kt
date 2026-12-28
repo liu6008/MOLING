@@ -41,6 +41,7 @@ object AgentTools {
         ToolRegistry.register(message())
         ToolRegistry.register(search())
         ToolRegistry.register(searchChats())
+        ToolRegistry.register(lineage())
     }
 
     private fun tool(
@@ -130,7 +131,8 @@ object AgentTools {
             ctx.app, p.optString("name").ifBlank { null }, p.optString("model").ifBlank { null },
             p.optString("task"), p.optInt("max_rounds", -1).takeIf { it > 0 },
             tools.takeIf { it.isNotEmpty() }, parent,
-            runNow = p.optBoolean("run_now", true)
+            runNow = p.optBoolean("run_now", true),
+            ownerSessionId = ctx.sessionId ?: ChatStore.activeId(ctx.app)
         )
         ToolResult.ok("已创建并启动：\n${agentJson(ctx, a).toString(2)}\n会话 ID：${a.sessionId}\n文件目录：${a.agentNo.toString().padStart(4, '0')}")
     }
@@ -155,7 +157,8 @@ object AgentTools {
         val (sid, agent) = AgentRuntime.createSession(
             ctx.app, p.optString("title"), p.optString("model").ifBlank { null }, inherit,
             p.optString("initial_message").ifBlank { null }, asAgent,
-            p.optInt("max_rounds", -1).takeIf { it > 0 }, tools.takeIf { it.isNotEmpty() }
+            p.optInt("max_rounds", -1).takeIf { it > 0 }, tools.takeIf { it.isNotEmpty() },
+            ownerSessionId = ctx.sessionId ?: ChatStore.activeId(ctx.app)
         )
         ToolResult.ok(JSONObject().apply {
             put("session_id", sid)
@@ -507,5 +510,21 @@ object AgentTools {
         val q = p.optString("query").trim()
         if (q.isBlank()) return@tool ToolResult.fail("E_EMPTY_QUERY: 关键词为空")
         ToolResult.ok(AgentSearch.search(ctx.app, q, p.optInt("limit", 20)).toString(2))
+    }
+
+    private fun lineage() = tool(
+        "agent.lineage", "血缘关系树",
+        "查看主智能体 → 子代理的血缘树（包含父子关系、层级、状态、回合数）。不传参数时返回当前主会话的血缘树；" +
+            "传 agent 时返回该子代理所属的整棵树。",
+        listOf(ToolParam("agent", "智能体 id / 名称（可选）", required = false))
+    ) { ctx, p ->
+        val key = p.optString("agent").trim()
+        val target = if (key.isNotBlank()) {
+            AgentRepo.findById(ctx.app, key) ?: AgentRepo.findByName(ctx.app, key)
+                ?: AgentRepo.listAgents(ctx.app).firstOrNull { it.id == key || it.name == key || it.sessionId == key }
+        } else null
+        val tree = if (target != null) AgentRepo.lineageForAgent(ctx.app, target.id)
+        else AgentRepo.lineageForSession(ctx.app, ctx.sessionId ?: ChatStore.activeId(ctx.app))
+        ToolResult.ok(tree.toString(2))
     }
 }

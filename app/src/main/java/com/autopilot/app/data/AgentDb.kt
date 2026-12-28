@@ -15,7 +15,7 @@ object AgentDb {
         return h.writableDatabase
     }
 
-    private class Helper(ctx: Context) : SQLiteOpenHelper(ctx, "agents.db", null, 2) {
+    private class Helper(ctx: Context) : SQLiteOpenHelper(ctx, "agents.db", null, 3) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(
                 """CREATE TABLE agents(
@@ -158,6 +158,7 @@ object AgentDb {
                     indexed_at INTEGER NOT NULL
                 )"""
             )
+            createLineageTable(db)
         }
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -179,6 +180,28 @@ object AgentDb {
                     )"""
                 )
             }
+            if (oldVersion < 3) {
+                createLineageTable(db)
+            }
+        }
+
+        private fun createLineageTable(db: SQLiteDatabase) {
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS lineage_nodes(
+                    node_key TEXT PRIMARY KEY,
+                    node_type TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    parent_key TEXT,
+                    root_key TEXT NOT NULL,
+                    depth INTEGER NOT NULL DEFAULT 0,
+                    title TEXT,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    UNIQUE(node_type, node_id)
+                )"""
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_lineage_root ON lineage_nodes(root_key)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_lineage_parent ON lineage_nodes(parent_key)")
         }
     }
 }

@@ -231,6 +231,10 @@ class AgentDetailActivity : AppCompatActivity() {
         Button(this).apply {
             this.text = text
             textSize = 12f
+            setTextColor(android.graphics.Color.BLACK)
+            background = Ui.rounded(this@AgentDetailActivity, android.graphics.Color.WHITE, 14, android.graphics.Color.BLACK, 1)
+            stateListAnimator = null
+            Ui.jelly(this)
             setOnClickListener { onClick() }
         }
 

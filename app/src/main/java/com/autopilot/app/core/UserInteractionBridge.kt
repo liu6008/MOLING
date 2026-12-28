@@ -22,6 +22,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
+import com.autopilot.app.ui.Ui
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import kotlinx.coroutines.CompletableDeferred
@@ -71,6 +72,16 @@ object UserAskBridge {
             if (!p.deferred.isCompleted) p.deferred.complete("（用户离开当前页面，未回答）")
             try { if (p.dialog.isShowing) p.dialog.dismiss() } catch (_: Exception) {}
             pending = null
+        }
+    }
+
+    /** 彻底终止任务时关闭待回答弹窗，并让等待中的工具立即返回。 */
+    fun cancelPending() {
+        val p = pending ?: return
+        pending = null
+        if (!p.deferred.isCompleted) p.deferred.complete("（用户彻底终止了任务）")
+        try { p.dialog.cancel() } catch (_: Exception) {
+            try { p.dialog.dismiss() } catch (_: Exception) {}
         }
     }
 
@@ -215,11 +226,13 @@ object UserAskBridge {
             })
             addView(TextView(act).apply {
                 text = "×"
-                textSize = 21f
+                textSize = 20f
                 gravity = Gravity.CENTER
-                setTextColor(0xFF8A8F9C.toInt())
+                setTextColor(Color.BLACK)
+                background = roundedStroke(Color.WHITE, dp(17), Color.BLACK, dp(1).coerceAtLeast(1))
                 contentDescription = "拒绝回答"
                 layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+                Ui.jelly(this)
                 setOnClickListener {
                     if (!deferred.isCompleted) deferred.complete("（用户拒绝了回答）")
                     dialog?.dismiss()
@@ -364,12 +377,13 @@ object UserAskBridge {
             text = "拒绝"
             textSize = 15f
             gravity = Gravity.CENTER
-            setTextColor(0xFF565B68.toInt())
-            background = roundedStroke(Color.WHITE, dp(14), C_LINE, dp(1).coerceAtLeast(1))
+            setTextColor(Color.BLACK)
+            background = roundedStroke(Color.WHITE, dp(14), Color.BLACK, dp(1).coerceAtLeast(1))
             isClickable = true
             isFocusable = true
             minHeight = dp(48)
             setPadding(0, dp(13), 0, dp(13))
+            Ui.jelly(this)
             setOnClickListener {
                 if (!deferred.isCompleted) deferred.complete("（用户拒绝了回答）")
                 dialog?.dismiss()
@@ -386,6 +400,7 @@ object UserAskBridge {
             isFocusable = true
             minHeight = dp(48)
             setPadding(0, dp(13), 0, dp(13))
+            Ui.jelly(this)
             setOnClickListener {
                 val picked = selectedIndices.sorted().map { optionUis[it].text }
                 val free = freeEdit?.text?.toString()?.trim().orEmpty()

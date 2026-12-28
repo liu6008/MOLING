@@ -232,7 +232,20 @@ object TaskEngine {
         cancelRequested = true
         if (running) { paused = false }
     }
-    fun cancelJob() { job?.cancel(); job = null; running = false }
+    fun cancelJob() {
+        cancelRequested = true
+        paused = false
+        job?.cancel()
+        job = null
+        running = false
+        try {
+            FloatHub.update {
+                it.running = false
+                it.status = "stopped"
+                it.stepName = "已彻底终止"
+            }
+        } catch (_: Exception) {}
+    }
 }
 
 val CoroutineScope.context0: android.content.Context

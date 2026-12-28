@@ -107,7 +107,8 @@ object P1Tools {
                         maxRounds,
                         tools.takeIf { it.isNotEmpty() },
                         parent,
-                        runNow = false
+                        runNow = false,
+                        ownerSessionId = ctx.sessionId ?: ChatStore.activeId(ctx.app)
                     )
 
                     var inherited = 0

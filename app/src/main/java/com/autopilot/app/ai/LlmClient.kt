@@ -28,6 +28,14 @@ object LlmClient {
         currentCall = null
     }
 
+    fun cancelAll() {
+        try { currentCall?.cancel() } catch (_: Exception) {}
+        currentCall = null
+        try {
+            for (k in keyedCalls.keys.toList()) keyedCalls.remove(k)?.cancel()
+        } catch (_: Exception) {}
+    }
+
     private fun sanitizeError(text: String): String =
         text.replace(Regex("(?i)Bearer\\s+[A-Za-z0-9._~+/=_-]{8,}"), "Bearer ***")
 

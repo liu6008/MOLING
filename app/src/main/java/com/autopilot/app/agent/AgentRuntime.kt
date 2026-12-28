@@ -58,7 +58,8 @@ object AgentRuntime {
         toolScopeInput: List<String>?,
         parent: AgentRecord?,
         runNow: Boolean = true,
-        sessionId: String? = null
+        sessionId: String? = null,
+        ownerSessionId: String? = null
     ): AgentRecord {
         init(ctx)
         ToolRegistry.init()
@@ -95,7 +96,8 @@ object AgentRuntime {
         val sid = sessionId?.takeIf { it.isNotBlank() } ?: ChatStore.newId()
         val record = AgentRepo.createAgent(
             ctx, finalName, modelId, task, rounds,
-            parent?.id, parent?.rootId, sid, depth, effectiveScope
+            parent?.id, parent?.rootId, sid, depth, effectiveScope,
+            lineageRootSession = if (parent == null) ownerSessionId else null
         )
         AgentWorkspace.ensure(ctx, record)
         if (parent != null) AgentRepo.addLink(ctx, parent.sessionId, record.sessionId, "SPAWN")
@@ -106,12 +108,13 @@ object AgentRuntime {
 
     fun createSession(
         ctx: Context, title: String, modelId: String?, inheritFrom: String?,
-        initialMessage: String?, asAgent: Boolean, maxRounds: Int?, scope: List<String>?
+        initialMessage: String?, asAgent: Boolean, maxRounds: Int?, scope: List<String>?,
+        ownerSessionId: String? = null
     ): Pair<String, AgentRecord?> {
         init(ctx)
         if (asAgent) {
             val a = createAgent(ctx, title, modelId, initialMessage ?: title, maxRounds, scope, null,
-                runNow = !initialMessage.isNullOrBlank())
+                runNow = !initialMessage.isNullOrBlank(), ownerSessionId = ownerSessionId ?: inheritFrom)
             return a.sessionId to a
         }
         val sid = ChatStore.newId()
@@ -378,9 +381,30 @@ object AgentRuntime {
         pausedFlags.remove(id)
         AgentRepo.updateStatus(ctx, id, AgentStatus.STOPPED)
         try { LlmClient.cancelKeyed("agent:$id") } catch (_: Exception) {}
-        jobs[id]?.cancel()
-        jobs.remove(id)
+        jobs.remove(id)?.cancel()
         AgentRuntimeService.refresh(ctx)
+    }
+
+    /** 彻底停止所有运行中 / 排队中 / 暂停中的子智能体与它们的 LLM 请求。 */
+    fun stopAll(ctx: Context) {
+        val ids = LinkedHashSet<String>()
+        ids.addAll(jobs.keys)
+        ids.addAll(pausedFlags.keys)
+        ids.addAll(stopFlags.keys)
+        try {
+            ids.addAll(AgentRepo.listAgents(ctx).filter {
+                it.status == AgentStatus.RUNNING || it.status == AgentStatus.PAUSED || it.status == "QUEUED"
+            }.map { it.id })
+        } catch (_: Exception) {}
+        for (id in ids) {
+            stopFlags[id] = true
+            pausedFlags.remove(id)
+            try { AgentRepo.updateStatus(ctx, id, AgentStatus.STOPPED) } catch (_: Exception) {}
+            try { LlmClient.cancelKeyed("agent:$id") } catch (_: Exception) {}
+            jobs.remove(id)?.cancel()
+        }
+        try { LlmClient.cancelAll() } catch (_: Exception) {}
+        try { AgentRuntimeService.refresh(ctx) } catch (_: Exception) {}
     }
 
     fun send(ctx: Context, agentId: String, message: String, wake: Boolean, callerIsAgent: Boolean = false): AgentRecord {

@@ -29,6 +29,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.autopilot.app.data.AgentRepo
 import com.autopilot.app.data.GroupRepo
 import com.autopilot.app.ui.Mono
+import com.autopilot.app.ui.Ui
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -66,23 +67,23 @@ class GroupChatActivity : AppCompatActivity() {
 
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Mono.BG)
+            setBackgroundColor(Ui.bgColor(ctx))
         }
 
         val bar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Mono.dp(ctx, 12), 0, Mono.dp(ctx, 4), 0)
-            setBackgroundColor(Mono.BG)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Mono.dp(ctx, 48))
+            setPadding(Ui.dp(ctx, 12), 0, Ui.dp(ctx, 4), 0)
+            setBackgroundColor(Ui.bgColor(ctx))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 56))
         }
         bar.addView(TextView(ctx).apply {
             text = "‹"
-            textSize = 24f
-            setTextColor(Mono.FG)
+            textSize = 26f
+            setTextColor(Ui.textColor(ctx))
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(Mono.dp(ctx, 32), ViewGroup.LayoutParams.MATCH_PARENT)
-            setOnClickListener { finish() }
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(ctx, 36), ViewGroup.LayoutParams.MATCH_PARENT)
+            Ui.clickable(this) { finish() }
         })
         val titleWrap = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -93,33 +94,37 @@ class GroupChatActivity : AppCompatActivity() {
             text = GroupRepo.groupName(ctx, groupId)
             textSize = 17f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Mono.FG)
+            setTextColor(Ui.textColor(ctx))
             maxLines = 1
         }
         titleWrap.addView(titleView)
         countView = TextView(ctx).apply {
             text = " (${GroupRepo.members(ctx, groupId).size})"
             textSize = 13f
-            setTextColor(Mono.GREY)
+            setTextColor(Ui.textColor(ctx, true))
         }
         titleWrap.addView(countView)
         bar.addView(titleWrap)
         val more = TextView(ctx).apply {
             text = "⋯"
             textSize = 20f
-            setTextColor(Mono.FG)
+            setTextColor(Ui.textColor(ctx))
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(Mono.dp(ctx, 40), ViewGroup.LayoutParams.MATCH_PARENT)
-            setOnClickListener { showMoreMenu(it) }
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(ctx, 40), ViewGroup.LayoutParams.MATCH_PARENT)
+            Ui.clickable(this) { showMoreMenu(this) }
         }
         bar.addView(more)
         root.addView(bar)
-        root.addView(Mono.dividerView(ctx))
 
         memberPanel = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Mono.BG)
-            setPadding(Mono.dp(ctx, 14), Mono.dp(ctx, 12), Mono.dp(ctx, 14), Mono.dp(ctx, 10))
+            setBackgroundColor(Ui.cardColor(ctx))
+            setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 12), Ui.dp(ctx, 12), Ui.dp(ctx, 10))
+            background = Ui.rounded(ctx, Ui.cardColor(ctx), 16, 0x14000000, 1)
+            elevation = Ui.dpf(ctx, 2f).toFloat()
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(Ui.dp(ctx, 12), Ui.dp(ctx, 4), Ui.dp(ctx, 12), Ui.dp(ctx, 4)) }
             visibility = View.GONE
         }
         memberGrid = GridLayout(ctx).apply { columnCount = 4 }
@@ -133,10 +138,10 @@ class GroupChatActivity : AppCompatActivity() {
         recycler = RecyclerView(ctx).apply {
             layoutManager = LinearLayoutManager(ctx).apply { setStackFromEnd(true) }
             adapter = MsgAdapter()
-            setPadding(0, Mono.dp(ctx, 10), 0, Mono.dp(ctx, 10))
+            setPadding(Ui.dp(ctx, 4), Ui.dp(ctx, 8), Ui.dp(ctx, 4), Ui.dp(ctx, 8))
             clipToPadding = false
             itemAnimator = null
-            setBackgroundColor(Mono.BG)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             minimumHeight = 0
         }
         adapter = recycler.adapter as MsgAdapter
@@ -147,7 +152,7 @@ class GroupChatActivity : AppCompatActivity() {
             text = if (GroupRepo.members(ctx, groupId).isEmpty())
                 "这个群还没有成员\n点右上角 ⋯ → 邀请成员" else "还没有消息\n发一句试试"
             textSize = 14f
-            setTextColor(Mono.GREY)
+            setTextColor(Ui.textColor(ctx, true))
             gravity = Gravity.CENTER
             setLineSpacing(0f, 1.5f)
             visibility = View.GONE
@@ -159,60 +164,56 @@ class GroupChatActivity : AppCompatActivity() {
 
         quickMentionScroll = HorizontalScrollView(ctx).apply {
             isHorizontalScrollBarEnabled = false
-            setBackgroundColor(Mono.BG)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
         quickMentions = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Mono.dp(ctx, 12), Mono.dp(ctx, 6), Mono.dp(ctx, 12), Mono.dp(ctx, 4))
+            setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 4), Ui.dp(ctx, 12), Ui.dp(ctx, 4))
         }
         quickMentionScroll.addView(quickMentions)
         root.addView(quickMentionScroll)
 
-        root.addView(Mono.dividerView(ctx))
         val inputBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Mono.dp(ctx, 12), Mono.dp(ctx, 10), Mono.dp(ctx, 12), Mono.dp(ctx, 10))
-            setBackgroundColor(Mono.BG)
+            setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 8), Ui.dp(ctx, 12), Ui.dp(ctx, 10))
+            setBackgroundColor(Ui.cardColor(ctx))
+            elevation = Ui.dpf(ctx, 2f).toFloat()
         }
         inputBar.addView(TextView(ctx).apply {
             text = "@"
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Mono.FG)
+            setTextColor(Ui.ACCENT)
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Mono.BG)
-                setStroke(Mono.dp(ctx, 1), Mono.FG)
-            }
-            val s = Mono.dp(ctx, 34)
-            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = Mono.dp(ctx, 8) }
-            setOnClickListener { toggleMemberPanel() }
+            background = Ui.rounded(ctx, Ui.SOFT_BLUE, 18, 0x334F6BFF, 1)
+            val s = Ui.dp(ctx, 36)
+            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = Ui.dp(ctx, 8) }
+            Ui.clickable(this) { toggleMemberPanel() }
         })
         inputBar.addView(TextView(ctx).apply {
             text = "协"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Mono.WHITE)
+            setTextColor(0xFFFFFFFF.toInt())
             gravity = Gravity.CENTER
-            background = Mono.solid(ctx, Mono.FG, 17)
-            val s = Mono.dp(ctx, 34)
-            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = Mono.dp(ctx, 8) }
-            setOnClickListener { showCollabDialog() }
+            background = Ui.rounded(ctx, Ui.ACCENT, 18)
+            val s = Ui.dp(ctx, 36)
+            layoutParams = LinearLayout.LayoutParams(s, s).apply { marginEnd = Ui.dp(ctx, 8) }
+            Ui.clickable(this) { showCollabDialog() }
         })
         input = EditText(ctx).apply {
             hint = "发消息…（@名字 点名，可 @ 多人）"
             textSize = 15f
-            setTextColor(Mono.FG)
-            setHintTextColor(Mono.GREY)
+            setTextColor(Ui.textColor(ctx))
+            setHintTextColor(Ui.textColor(ctx, true))
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
-            background = Mono.box(ctx, Mono.BG, 6, Mono.FG, 1)
-            setPadding(Mono.dp(ctx, 12), 0, Mono.dp(ctx, 12), 0)
-            layoutParams = LinearLayout.LayoutParams(0, Mono.dp(ctx, 38), 1f)
+            background = Ui.rounded(ctx, Ui.cardColor(ctx), 19, 0x33808080, 1)
+            setPadding(Ui.dp(ctx, 14), 0, Ui.dp(ctx, 14), 0)
+            layoutParams = LinearLayout.LayoutParams(0, Ui.dp(ctx, 40), 1f)
             setOnEditorActionListener { _, action, _ ->
                 if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEND) { send(); true } else false
             }
@@ -222,14 +223,14 @@ class GroupChatActivity : AppCompatActivity() {
             text = "发送"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Mono.WHITE)
+            setTextColor(0xFFFFFFFF.toInt())
             gravity = Gravity.CENTER
-            background = Mono.box(ctx, Mono.FG, 6, Mono.FG, 1)
-            setPadding(Mono.dp(ctx, 16), 0, Mono.dp(ctx, 16), 0)
+            background = Ui.rounded(ctx, Ui.ACCENT, 16)
+            setPadding(Ui.dp(ctx, 16), 0, Ui.dp(ctx, 16), 0)
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Mono.dp(ctx, 38)
-            ).apply { marginStart = Mono.dp(ctx, 8) }
-            setOnClickListener { send() }
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(ctx, 40)
+            ).apply { marginStart = Ui.dp(ctx, 8) }
+            Ui.clickable(this) { send() }
         })
         root.addView(inputBar)
 
@@ -304,22 +305,22 @@ class GroupChatActivity : AppCompatActivity() {
         quickMentions.addView(TextView(this).apply {
             text = "点名"
             textSize = 11f
-            setTextColor(Mono.GREY)
-            setPadding(0, 0, Mono.dp(this@GroupChatActivity, 6), 0)
+            setTextColor(Ui.textColor(this@GroupChatActivity, true))
+            setPadding(Ui.dp(this@GroupChatActivity, 4), 0, Ui.dp(this@GroupChatActivity, 6), 0)
         })
         for ((_, name, _) in members) {
             quickMentions.addView(TextView(this).apply {
                 text = "@$name"
                 textSize = 12f
-                setTextColor(Mono.FG)
+                setTextColor(Ui.textColor(this@GroupChatActivity))
                 maxLines = 1
-                background = Mono.box(this@GroupChatActivity, Mono.BG, 12, Mono.GREY, 1)
-                setPadding(Mono.dp(this@GroupChatActivity, 9), Mono.dp(this@GroupChatActivity, 4),
-                    Mono.dp(this@GroupChatActivity, 9), Mono.dp(this@GroupChatActivity, 4))
+                background = Ui.rounded(this@GroupChatActivity, Ui.cardColor(this@GroupChatActivity), 12, 0x22808080, 1)
+                setPadding(Ui.dp(this@GroupChatActivity, 10), Ui.dp(this@GroupChatActivity, 6),
+                    Ui.dp(this@GroupChatActivity, 10), Ui.dp(this@GroupChatActivity, 6))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = Mono.dp(this@GroupChatActivity, 6) }
-                setOnClickListener {
+                ).apply { marginEnd = Ui.dp(this@GroupChatActivity, 6) }
+                Ui.clickable(this) {
                     input.append("@$name ")
                     input.requestFocus()
                 }
@@ -424,7 +425,7 @@ class GroupChatActivity : AppCompatActivity() {
         if (members.isEmpty()) {
             memberGrid.addView(TextView(ctx).apply {
                 text = "还没有成员，点右上角 ⋯ → 邀请成员"
-                textSize = 13f; setTextColor(Mono.GREY)
+                textSize = 13f; setTextColor(Ui.textColor(ctx, true))
             })
             return
         }
@@ -433,10 +434,11 @@ class GroupChatActivity : AppCompatActivity() {
             val cell = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(Mono.dp(ctx, 4), Mono.dp(ctx, 4), Mono.dp(ctx, 4), Mono.dp(ctx, 8))
+                setPadding(Ui.dp(ctx, 4), Ui.dp(ctx, 6), Ui.dp(ctx, 4), Ui.dp(ctx, 8))
                 layoutParams = GridLayout.LayoutParams().apply {
                     width = 0; columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                 }
+                Ui.jelly(this)
                 setOnClickListener {
                     input.text.append("@$name ")
                     input.setSelection(input.text.length)
@@ -447,34 +449,34 @@ class GroupChatActivity : AppCompatActivity() {
             cell.addView(TextView(ctx).apply {
                 text = name.take(1)
                 textSize = 18f
-                setTextColor(Mono.WHITE)
+                setTextColor(Ui.ACCENT)
                 gravity = Gravity.CENTER
-                background = Mono.solid(ctx, Mono.FG, 5)
-                layoutParams = LinearLayout.LayoutParams(Mono.dp(ctx, 44), Mono.dp(ctx, 44))
+                background = Ui.rounded(ctx, 0x1A4F6BFF, 22)
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(ctx, 44), Ui.dp(ctx, 44))
             })
             cell.addView(TextView(ctx).apply {
                 text = name
                 textSize = 11f
-                setTextColor(Mono.FG)
+                setTextColor(Ui.textColor(ctx))
                 maxLines = 1
                 gravity = Gravity.CENTER
             })
             cell.addView(TextView(ctx).apply {
                 text = if (running) "运行中" else "空闲"
                 textSize = 9f
-                setTextColor(Mono.GREY)
+                setTextColor(if (running) Ui.ACCENT else Ui.textColor(ctx, true))
             })
             if (GroupRepo.isMuted(ctx, groupId, id)) {
-                cell.getChildAt(0).background = Mono.solid(ctx, Mono.GREY_MID, 5)
+                cell.getChildAt(0).background = Ui.rounded(ctx, 0x22808080, 22)
                 cell.addView(TextView(ctx).apply {
-                    text = "🔇 已禁言"; textSize = 9f; setTextColor(Mono.GREY)
+                    text = "🔇 已禁言"; textSize = 9f; setTextColor(Ui.textColor(ctx, true))
                 })
             }
             memberGrid.addView(cell)
         }
 
         memberPanel.post {
-            val maxH = Mono.dp(ctx, 220)
+            val maxH = Ui.dp(ctx, 220)
             val lp = memberScroll.layoutParams
             val wantH = if (memberGrid.height > maxH) maxH else ViewGroup.LayoutParams.WRAP_CONTENT
             if (lp != null && lp.height != wantH) {
@@ -617,12 +619,12 @@ class GroupChatActivity : AppCompatActivity() {
     private inner class MsgAdapter : RecyclerView.Adapter<MsgAdapter.VH>() {
         private var data: List<JSONObject> = emptyList()
 
-        private val bgSelf by lazy { Mono.box(this@GroupChatActivity, Mono.FG, 6, Mono.FG, 1) }
-        private val bgOther by lazy { Mono.box(this@GroupChatActivity, Mono.BG, 6, Mono.FG, 1) }
-        private val bgDirect by lazy { Mono.box(this@GroupChatActivity, Mono.BG, 6, Mono.FG, 1, dashed = true) }
-        private val bgFile by lazy { Mono.box(this@GroupChatActivity, Mono.BG, 6, Mono.FG, 1) }
+        private val bgSelf by lazy { Ui.rounded(this@GroupChatActivity, Ui.ACCENT, 16) }
+        private val bgOther by lazy { Ui.rounded(this@GroupChatActivity, Ui.cardColor(this@GroupChatActivity), 16, 0x14000000, 1) }
+        private val bgDirect by lazy { Mono.box(this@GroupChatActivity, Ui.cardColor(this@GroupChatActivity), 16, 0x33808080, 1, dashed = true) }
+        private val bgFile by lazy { Ui.rounded(this@GroupChatActivity, Ui.cardColor(this@GroupChatActivity), 16, 0x14000000, 1) }
         private val bgReport by lazy { reportBackground(this@GroupChatActivity) }
-        private val bgTag by lazy { Mono.box(this@GroupChatActivity, Mono.BG, 2, Mono.GREY, 1, dashed = true) }
+        private val bgTag by lazy { Ui.rounded(this@GroupChatActivity, 0x1A4F6BFF, 8) }
         private val nameCache = HashMap<String, String>()
         fun setData(d: List<JSONObject>) {
             if (d.isEmpty()) nameCache.clear()
@@ -652,25 +654,25 @@ class GroupChatActivity : AppCompatActivity() {
             col.addView(TextView(ctx).apply {
                 tag = "time"
                 textSize = 12f
-                setTextColor(Mono.GREY)
+                setTextColor(Ui.textColor(ctx, true))
                 gravity = Gravity.CENTER
-                setPadding(0, Mono.dp(ctx, 10), 0, Mono.dp(ctx, 8))
+                setPadding(0, Ui.dp(ctx, 10), 0, Ui.dp(ctx, 8))
             })
 
             val row = LinearLayout(ctx).apply {
                 tag = "row"
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.START
-                setPadding(Mono.dp(ctx, 14), 0, Mono.dp(ctx, 14), Mono.dp(ctx, 18))
+                setPadding(Ui.dp(ctx, 12), 0, Ui.dp(ctx, 12), Ui.dp(ctx, 16))
             }
             val avatar = TextView(ctx).apply {
                 tag = "avatar"
                 textSize = 16f
-                setTextColor(Mono.WHITE)
+                setTextColor(Ui.ACCENT)
                 gravity = Gravity.CENTER
-                background = Mono.solid(ctx, Mono.FG, 5)
-                layoutParams = LinearLayout.LayoutParams(Mono.dp(ctx, 40), Mono.dp(ctx, 40)).apply {
-                    marginEnd = Mono.dp(ctx, 10)
+                background = Ui.rounded(ctx, 0x1A4F6BFF, 12)
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(ctx, 40), Ui.dp(ctx, 40)).apply {
+                    marginEnd = Ui.dp(ctx, 10)
                 }
             }
             val main = LinearLayout(ctx).apply {
@@ -682,24 +684,24 @@ class GroupChatActivity : AppCompatActivity() {
             main.addView(TextView(ctx).apply {
                 tag = "name"
                 textSize = 11f
-                setTextColor(Mono.GREY)
-                setPadding(Mono.dp(ctx, 2), 0, Mono.dp(ctx, 2), Mono.dp(ctx, 5))
+                setTextColor(Ui.textColor(ctx, true))
+                setPadding(Ui.dp(ctx, 3), 0, Ui.dp(ctx, 3), Ui.dp(ctx, 5))
             })
             main.addView(TextView(ctx).apply {
                 tag = "tag"
                 textSize = 10f
-                setTextColor(Mono.GREY_MID)
+                setTextColor(Ui.ACCENT)
                 background = bgTag
-                setPadding(Mono.dp(ctx, 5), Mono.dp(ctx, 1), Mono.dp(ctx, 5), Mono.dp(ctx, 1))
+                setPadding(Ui.dp(ctx, 7), Ui.dp(ctx, 2), Ui.dp(ctx, 7), Ui.dp(ctx, 2))
             })
             main.addView(TextView(ctx).apply {
                 tag = "bubble"
                 textSize = 15f
-                setLineSpacing(0f, 1.5f)
-                setTextColor(Mono.FG)
-                setPadding(Mono.dp(ctx, 13), Mono.dp(ctx, 10), Mono.dp(ctx, 13), Mono.dp(ctx, 10))
-                background = Mono.box(ctx, Mono.BG, 6, Mono.FG, 1)
-                maxWidth = resources.displayMetrics.widthPixels - Mono.dp(ctx, 120)
+                setLineSpacing(0f, 1.45f)
+                setTextColor(Ui.textColor(ctx))
+                setPadding(Ui.dp(ctx, 13), Ui.dp(ctx, 10), Ui.dp(ctx, 13), Ui.dp(ctx, 10))
+                background = bgOther
+                maxWidth = resources.displayMetrics.widthPixels - Ui.dp(ctx, 116)
             })
             row.addView(avatar)
             row.addView(main)
@@ -737,34 +739,41 @@ class GroupChatActivity : AppCompatActivity() {
             holder.avatar.visibility = if (continuous) View.INVISIBLE else View.VISIBLE
             holder.avatar.text = if (isSelf) "我"
             else if (senderId == GroupMessenger.MAIN_ID) "母" else name.take(1)
+            if (isSelf) {
+                holder.avatar.background = Ui.rounded(ctx, Ui.ACCENT, 12)
+                holder.avatar.setTextColor(0xFFFFFFFF.toInt())
+            } else {
+                holder.avatar.background = Ui.rounded(ctx, 0x1A4F6BFF, 12)
+                holder.avatar.setTextColor(Ui.ACCENT)
+            }
 
             when (type) {
                 "DIRECT" -> {
                     holder.tag.visibility = View.VISIBLE
-                    holder.tag.text = " 私聊 "
+                    holder.tag.text = "私聊"
                     holder.bubble.background = bgDirect
-                    holder.bubble.setTextColor(Mono.FG)
+                    holder.bubble.setTextColor(Ui.textColor(ctx))
                 }
                 "REPORT" -> {
                     holder.tag.visibility = View.VISIBLE
-                    holder.tag.text = " 汇报 "
+                    holder.tag.text = "汇报"
                     holder.bubble.background = bgReport
-                    holder.bubble.setTextColor(Mono.FG)
+                    holder.bubble.setTextColor(Ui.ACCENT)
                 }
                 "FILE" -> {
                     holder.tag.visibility = View.VISIBLE
-                    holder.tag.text = " 文件 "
+                    holder.tag.text = "文件"
                     holder.bubble.background = bgFile
-                    holder.bubble.setTextColor(Mono.FG)
+                    holder.bubble.setTextColor(Ui.textColor(ctx))
                 }
                 else -> {
                     holder.tag.visibility = View.GONE
                     if (isSelf) {
                         holder.bubble.background = bgSelf
-                        holder.bubble.setTextColor(Mono.WHITE)
+                        holder.bubble.setTextColor(0xFFFFFFFF.toInt())
                     } else {
                         holder.bubble.background = bgOther
-                        holder.bubble.setTextColor(Mono.FG)
+                        holder.bubble.setTextColor(Ui.textColor(ctx))
                     }
                 }
             }
@@ -800,18 +809,22 @@ class GroupChatActivity : AppCompatActivity() {
 
     private fun reportBackground(ctx: android.content.Context): LayerDrawable {
         val base = GradientDrawable().apply {
-            setColor(Mono.FG)
-            cornerRadius = Mono.dp(ctx, 6).toFloat()
+            setColor(Ui.ACCENT)
+            cornerRadius = Ui.dp(ctx, 16).toFloat()
         }
-        val white = GradientDrawable().apply {
-            setColor(Mono.BG)
-            setStroke(Mono.dp(ctx, 1), Mono.FG)
-            cornerRadius = Mono.dp(ctx, 6).toFloat()
+        val card = GradientDrawable().apply {
+            setColor(if (isDark(ctx)) 0xFF202A45.toInt() else 0xFFF4F7FF.toInt())
+            setStroke(Ui.dp(ctx, 1), 0x664F6BFF)
+            cornerRadius = Ui.dp(ctx, 16).toFloat()
         }
-        return LayerDrawable(arrayOf(base, white)).apply {
-            setLayerInset(1, Mono.dp(ctx, 4), 0, 0, 0)
+        return LayerDrawable(arrayOf(base, card)).apply {
+            setLayerInset(1, Ui.dp(ctx, 4), 0, 0, 0)
         }
     }
+
+    private fun isDark(ctx: android.content.Context): Boolean =
+        (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
 
     private fun fmtTime(ms: Long): String {
         val now = java.util.Calendar.getInstance()

@@ -48,24 +48,41 @@ class ToolsFragment : Fragment() {
 
         val tabScroll = android.widget.HorizontalScrollView(ctx).apply {
             isHorizontalScrollBarEnabled = false
-            setPadding(Ui.dp(ctx, 16), 0, Ui.dp(ctx, 16), Ui.dp(ctx, 8))
+            setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 2), Ui.dp(ctx, 16), Ui.dp(ctx, 10))
+            clipToPadding = false
         }
         val tabRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         for (cat in categories) {
             val btn = android.widget.TextView(ctx).apply {
                 text = cat
                 textSize = 13f
-                setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 6), Ui.dp(ctx, 14), Ui.dp(ctx, 6))
+                gravity = android.view.Gravity.CENTER
+                setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 8), Ui.dp(ctx, 14), Ui.dp(ctx, 8))
                 setTextColor(if (cat == currentCategory) 0xFFFFFFFF.toInt() else Ui.textColor(ctx, true))
-                setBackgroundColor(if (cat == currentCategory) 0xFF4F6BFF.toInt() else android.graphics.Color.TRANSPARENT)
+                background = Ui.rounded(
+                    ctx,
+                    if (cat == currentCategory) Ui.ACCENT else Ui.cardColor(ctx),
+                    14,
+                    if (cat == currentCategory) 0 else 0x18000000,
+                    1
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = Ui.dp(ctx, 8) }
+                Ui.jelly(this)
                 setOnClickListener {
                     currentCategory = cat
-
                     for (j in 0 until tabRow.childCount) {
                         val b = tabRow.getChildAt(j) as android.widget.TextView
                         val selected = b.text == cat
                         b.setTextColor(if (selected) 0xFFFFFFFF.toInt() else Ui.textColor(ctx, true))
-                        b.setBackgroundColor(if (selected) 0xFF4F6BFF.toInt() else android.graphics.Color.TRANSPARENT)
+                        b.background = Ui.rounded(
+                            ctx,
+                            if (selected) Ui.ACCENT else Ui.cardColor(ctx),
+                            14,
+                            if (selected) 0 else 0x18000000,
+                            1
+                        )
                     }
                     refresh()
                 }
@@ -77,8 +94,12 @@ class ToolsFragment : Fragment() {
 
         searchBox = EditText(ctx).apply {
             hint = "搜索工具名称或描述"
-            setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 10), Ui.dp(ctx, 16), Ui.dp(ctx, 10))
-            setBackgroundColor(0x00FFFFFF)
+            textSize = 14f
+            setTextColor(Ui.textColor(ctx, false))
+            setHintTextColor(Ui.textColor(ctx, true))
+            setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 11), Ui.dp(ctx, 16), Ui.dp(ctx, 11))
+            background = Ui.rounded(ctx, Ui.cardColor(ctx), 14, 0x22808080, 1)
+            elevation = Ui.dpf(ctx, 1f).toFloat()
 
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -87,13 +108,17 @@ class ToolsFragment : Fragment() {
             })
         }
         root.addView(searchBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            setMargins(Ui.dp(ctx, 20), 0, Ui.dp(ctx, 20), Ui.dp(ctx, 8))
+            setMargins(Ui.dp(ctx, 16), 0, Ui.dp(ctx, 16), Ui.dp(ctx, 6))
         })
 
         adapter = SimpleAdapter(filtered) { v, t, _ -> bindItem(v, t) }
         val recycler = RecyclerView(ctx).apply {
             layoutManager = LinearLayoutManager(ctx)
-            addItemDecoration(DividerItemDecoration(ctx, DividerItemDecoration.VERTICAL))
+            clipToPadding = false
+            clipChildren = false
+            setPadding(0, Ui.dp(ctx, 2), 0, Ui.dp(ctx, 24))
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            overScrollMode = View.OVER_SCROLL_NEVER
             adapter = this@ToolsFragment.adapter
         }
         root.addView(recycler, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -104,16 +129,42 @@ class ToolsFragment : Fragment() {
     private fun bindItem(v: View, t: Tool) {
         val ctx = v.context
         (v as ViewGroup).removeAllViews()
-        v.setPadding(Ui.dp(ctx, 20), Ui.dp(ctx, 12), Ui.dp(ctx, 20), Ui.dp(ctx, 12))
+        val isDark = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        if (v is androidx.constraintlayout.widget.ConstraintLayout) {
+            v.setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 13), Ui.dp(ctx, 14), Ui.dp(ctx, 13))
+            v.background = Ui.rounded(ctx, Ui.cardColor(ctx), 16, 0x14000000, 1)
+            v.elevation = Ui.dpf(ctx, 2f).toFloat()
+            val lp = v.layoutParams as? RecyclerView.LayoutParams
+                ?: RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.setMargins(Ui.dp(ctx, 16), Ui.dp(ctx, 5), Ui.dp(ctx, 16), Ui.dp(ctx, 5))
+            v.layoutParams = lp
+        }
         val col = Ui.vRow(ctx)
         val row = Ui.hRow(ctx)
         row.addView(Ui.text(ctx, t.name, 15, bold = true),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(Ui.pill(ctx, t.category, categoryColor(t.category)))
+        row.addView(Ui.text(ctx, t.category, 10, Ui.ACCENT, bold = true).apply {
+            gravity = android.view.Gravity.CENTER
+            setPadding(Ui.dp(ctx, 8), Ui.dp(ctx, 3), Ui.dp(ctx, 8), Ui.dp(ctx, 3))
+            background = Ui.rounded(
+                ctx,
+                if (isDark) 0xFF26305A.toInt() else Ui.SOFT_BLUE,
+                10
+            )
+        })
         col.addView(row)
-        col.addView(Ui.text(ctx, t.desc, 12, Ui.textColor(ctx, true)))
+        col.addView(Ui.text(ctx, t.desc, 12, Ui.textColor(ctx, true)).apply {
+            setPadding(0, Ui.dp(ctx, 5), 0, 0)
+        })
+        Ui.jelly(v)
         v.setOnClickListener { showRunDialog(t) }
-        (v as androidx.constraintlayout.widget.ConstraintLayout).addView(col)
+        (v as androidx.constraintlayout.widget.ConstraintLayout).addView(
+            col,
+            androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
     }
 
     private fun categoryColor(cat: String): Int = when (cat) {

@@ -3,6 +3,7 @@ package com.autopilot.app.data
 import android.content.ContentValues
 import android.content.Context
 import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 
 object AgentStatus {
@@ -39,7 +40,8 @@ object AgentRepo {
     @Synchronized
     fun createAgent(
         ctx: Context, name: String, modelId: String, task: String, maxRounds: Int,
-        parentId: String?, rootId: String?, sessionId: String, depth: Int, toolScope: Set<String>?
+        parentId: String?, rootId: String?, sessionId: String, depth: Int, toolScope: Set<String>?,
+        lineageRootSession: String? = null
     ): AgentRecord {
         val db = AgentDb.db(ctx)
         var no = 1
@@ -57,6 +59,7 @@ object AgentRepo {
         }
         db.insertOrThrow("agents", null, cv)
         upsertSession(ctx, sessionId, name, id, "AGENT")
+        try { recordNewAgentLineage(ctx, id, parentId, lineageRootSession) } catch (_: Exception) {}
         return AgentRecord(id, name, modelId, task, maxRounds, 0, AgentStatus.RUNNING, depth,
             parentId, rootId ?: id, sessionId, toolScope, no, now, now)
     }
@@ -136,6 +139,7 @@ object AgentRepo {
 
     fun deleteAgent(ctx: Context, id: String) {
         AgentDb.db(ctx).delete("agents", "id=?", arrayOf(id))
+        try { AgentDb.db(ctx).delete("lineage_nodes", "node_key=?", arrayOf("AGENT:$id")) } catch (_: Exception) {}
     }
 
     fun upsertSession(ctx: Context, sessionId: String, title: String, agentId: String?, kind: String) {
@@ -245,5 +249,236 @@ object AgentRepo {
             put("agent_id", agentId); put("old_name", old); put("new_name", newName)
             put("created_at", System.currentTimeMillis())
         })
+        try {
+            AgentDb.db(ctx).execSQL("UPDATE lineage_nodes SET title=?, updated_at=? WHERE node_key=?",
+                arrayOf(newName, System.currentTimeMillis().toString(), "AGENT:$agentId"))
+        } catch (_: Exception) {}
     }
+
+    // ---------------- 血缘关系树（主智能体 → 子代理，不依赖 UI） ----------------
+
+    private data class LinNode(
+        val key: String, val type: String, val id: String, val parentKey: String?,
+        val rootKey: String, val depth: Int, val title: String, val createdAt: Long
+    )
+
+    private fun linKey(type: String, id: String) = "$type:$id"
+
+    private fun getLinNode(ctx: Context, key: String): LinNode? {
+        AgentDb.db(ctx).rawQuery(
+            "SELECT node_key,node_type,node_id,parent_key,root_key,depth,title,created_at " +
+                "FROM lineage_nodes WHERE node_key=? LIMIT 1", arrayOf(key)
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return LinNode(
+                c.getString(0), c.getString(1), c.getString(2), c.getString(3),
+                c.getString(4), c.getInt(5), c.getString(6) ?: "", c.getLong(7)
+            )
+        }
+    }
+
+    private fun putLinNode(
+        ctx: Context, type: String, id: String, parentKey: String?, rootKey: String,
+        depth: Int, title: String, createdAt: Long? = null
+    ): LinNode {
+        val key = linKey(type, id)
+        val now = System.currentTimeMillis()
+        val db = AgentDb.db(ctx)
+        val insert = ContentValues().apply {
+            put("node_key", key); put("node_type", type); put("node_id", id)
+            put("parent_key", parentKey); put("root_key", rootKey); put("depth", depth)
+            put("title", title); put("created_at", createdAt ?: now); put("updated_at", now)
+        }
+        db.insertWithOnConflict("lineage_nodes", null, insert,
+            android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
+        val update = ContentValues().apply {
+            put("parent_key", parentKey); put("root_key", rootKey); put("depth", depth)
+            put("title", title); put("updated_at", now)
+        }
+        db.update("lineage_nodes", update, "node_key=?", arrayOf(key))
+        return LinNode(key, type, id, parentKey, rootKey, depth, title, createdAt ?: now)
+    }
+
+    private fun ensureMainNode(ctx: Context, sessionId: String): LinNode {
+        val key = linKey("MAIN", sessionId)
+        val existing = getLinNode(ctx, key)
+        var title = existing?.title
+        if (title.isNullOrBlank()) {
+            title = "主智能体"
+            try {
+                AgentDb.db(ctx).rawQuery("SELECT title FROM sessions WHERE id=? LIMIT 1", arrayOf(sessionId)).use { c ->
+                    if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() }?.let { title = it }
+                }
+            } catch (_: Exception) {}
+        }
+        if (existing != null) return existing
+        return putLinNode(ctx, "MAIN", sessionId, null, key, 0, title ?: "主智能体")
+    }
+
+    private fun mainSessionForAgent(ctx: Context, sessionId: String, agentSessions: Set<String>): String? {
+        return try {
+            AgentDb.db(ctx).rawQuery(
+                "SELECT from_session FROM agent_links WHERE to_session=? ORDER BY id ASC LIMIT 20",
+                arrayOf(sessionId)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val from = c.getString(0)?.takeIf { it.isNotBlank() } ?: continue
+                    if (from !in agentSessions) return@use from
+                }
+                null
+            }
+        } catch (_: Exception) { null }
+    }
+
+    private fun ensureAgentNode(
+        ctx: Context, agent: AgentRecord, byId: Map<String, AgentRecord>,
+        agentSessions: Set<String>, visiting: MutableSet<String>
+    ): LinNode {
+        val key = linKey("AGENT", agent.id)
+        getLinNode(ctx, key)?.let { existing ->
+            // 旧版本可能只写了空壳或根节点，修正主智能体的父子关系
+            if (existing.parentKey == null) {
+                val owner = mainSessionForAgent(ctx, agent.sessionId, agentSessions)
+                if (owner != null) {
+                    val mn = ensureMainNode(ctx, owner)
+                    return putLinNode(ctx, "AGENT", agent.id, mn.key, mn.key, 1, agent.name, agent.createdAt)
+                }
+            }
+            return existing
+        }
+        if (!visiting.add(agent.id)) {
+            return putLinNode(ctx, "AGENT", agent.id, null, key, 1, agent.name, agent.createdAt)
+        }
+        var parentKey: String? = null
+        var rootKey = key
+        var depth = 1
+        val p = agent.parentId?.let { byId[it] }
+        if (p != null && p.id != agent.id) {
+            val pn = ensureAgentNode(ctx, p, byId, agentSessions, visiting)
+            parentKey = pn.key; rootKey = pn.rootKey; depth = pn.depth + 1
+        } else {
+            val owner = mainSessionForAgent(ctx, agent.sessionId, agentSessions)
+            if (owner != null) {
+                val mn = ensureMainNode(ctx, owner)
+                parentKey = mn.key; rootKey = mn.key; depth = 1
+            }
+        }
+        visiting.remove(agent.id)
+        return putLinNode(ctx, "AGENT", agent.id, parentKey, rootKey, depth, agent.name, agent.createdAt)
+    }
+
+    private fun recordNewAgentLineage(ctx: Context, agentId: String, parentId: String?, mainSessionId: String?) {
+        val agent = findById(ctx, agentId) ?: return
+        val agents = listAgents(ctx)
+        val byId = agents.associateBy { it.id }
+        val agentSessions = agents.map { it.sessionId }.toSet()
+        val parent = parentId?.let { byId[it] }
+        if (parent != null) {
+            val pn = ensureAgentNode(ctx, parent, byId, agentSessions, mutableSetOf())
+            putLinNode(ctx, "AGENT", agent.id, pn.key, pn.rootKey, pn.depth + 1, agent.name, agent.createdAt)
+        } else if (!mainSessionId.isNullOrBlank()) {
+            val mn = ensureMainNode(ctx, mainSessionId)
+            putLinNode(ctx, "AGENT", agent.id, mn.key, mn.key, 1, agent.name, agent.createdAt)
+        } else {
+            // 独立智能体（外部/历史数据）：自己作为根
+            putLinNode(ctx, "AGENT", agent.id, null, linKey("AGENT", agent.id), 1, agent.name, agent.createdAt)
+        }
+    }
+
+    /** 扫描已有 agents + agent_links，补齐全量血缘树（幂等）。 */
+    @Synchronized
+    fun backfillLineage(ctx: Context) {
+        try {
+            AgentDb.db(ctx).execSQL(
+                """CREATE TABLE IF NOT EXISTS lineage_nodes(
+                    node_key TEXT PRIMARY KEY, node_type TEXT NOT NULL, node_id TEXT NOT NULL,
+                    parent_key TEXT, root_key TEXT NOT NULL, depth INTEGER NOT NULL DEFAULT 0,
+                    title TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                    UNIQUE(node_type, node_id)
+                )"""
+            )
+            val agents = listAgents(ctx)
+            val byId = agents.associateBy { it.id }
+            val agentSessions = agents.map { it.sessionId }.toSet()
+            for (a in agents) ensureAgentNode(ctx, a, byId, agentSessions, mutableSetOf())
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * 返回血缘关系树 JSON。rootSessionId 指定主智能体会话；agentId 指定某个子代理（自动上溯到根）。
+     * 两者都不传时返回全部根节点。
+     */
+    fun lineageJson(ctx: Context, rootSessionId: String? = null, agentId: String? = null): JSONObject {
+        backfillLineage(ctx)
+        val all = ArrayList<LinNode>()
+        AgentDb.db(ctx).rawQuery(
+            "SELECT node_key,node_type,node_id,parent_key,root_key,depth,title,created_at " +
+                "FROM lineage_nodes ORDER BY depth ASC, created_at ASC", null
+        ).use { c ->
+            while (c.moveToNext()) {
+                all.add(LinNode(c.getString(0), c.getString(1), c.getString(2), c.getString(3),
+                    c.getString(4), c.getInt(5), c.getString(6) ?: "", c.getLong(7)))
+            }
+        }
+        val byKey = all.associateBy { it.key }
+        val byAgentId = try { listAgents(ctx).associateBy { it.id } } catch (_: Exception) { emptyMap() }
+        val children = HashMap<String, MutableList<LinNode>>()
+        val roots = ArrayList<LinNode>()
+        for (n in all) {
+            val pk = n.parentKey
+            if (!pk.isNullOrBlank() && byKey.containsKey(pk) && pk != n.key) {
+                children.getOrPut(pk) { ArrayList() }.add(n)
+            } else {
+                roots.add(n)
+            }
+        }
+        fun toJson(n: LinNode): JSONObject {
+            val o = JSONObject()
+            o.put("key", n.key); o.put("type", n.type); o.put("id", n.id)
+            o.put("title", n.title); o.put("depth", n.depth)
+            o.put("parent_key", n.parentKey ?: JSONObject.NULL)
+            o.put("root_key", n.rootKey); o.put("created_at", n.createdAt)
+            if (n.type == "AGENT") {
+                val a = byAgentId[n.id]
+                if (a != null) {
+                    o.put("agent_id", a.id); o.put("session_id", a.sessionId)
+                    o.put("status", a.status); o.put("used_rounds", a.usedRounds)
+                    o.put("max_rounds", a.maxRounds)
+                }
+            }
+            val ch = JSONArray()
+            children[n.key]?.sortedBy { it.createdAt }?.forEach { ch.put(toJson(it)) }
+            o.put("children", ch)
+            return o
+        }
+        val outRoots = JSONArray()
+        var matchedRoot: LinNode? = null
+        if (!rootSessionId.isNullOrBlank()) {
+            matchedRoot = byKey[linKey("MAIN", rootSessionId)]
+        }
+        if (matchedRoot == null && !agentId.isNullOrBlank()) {
+            var cur = byKey[linKey("AGENT", agentId)]
+            var guard = 0
+            while (cur != null && cur.parentKey != null && byKey.containsKey(cur.parentKey) && guard < 12) {
+                cur = byKey[cur.parentKey]; guard++
+            }
+            matchedRoot = cur
+        }
+        if (matchedRoot != null) {
+            outRoots.put(toJson(matchedRoot))
+        } else if (rootSessionId.isNullOrBlank() && agentId.isNullOrBlank()) {
+            for (r in roots) outRoots.put(toJson(r))
+        }
+        return JSONObject().apply {
+            put("ok", true)
+            put("total", all.size)
+            put("roots", outRoots)
+        }
+    }
+
+    fun lineageForSession(ctx: Context, sessionId: String): JSONObject =
+        lineageJson(ctx, rootSessionId = sessionId)
+
+    fun lineageForAgent(ctx: Context, agentId: String): JSONObject =
+        lineageJson(ctx, agentId = agentId)
 }

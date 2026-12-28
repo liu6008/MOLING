@@ -6,6 +6,8 @@ import com.autopilot.app.data.ToolResult
 import com.autopilot.app.tools.ToolContext
 import com.autopilot.app.tools.ToolRegistry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -57,6 +59,9 @@ object AgentLoop {
 
     private val stopFlag = AtomicBoolean(false)
     private val pauseLock = Object()
+    @Volatile private var runJob: Job? = null
+    @Volatile var lastHardStopped = false
+        private set
 
     interface AgentCallback {
         fun onThinking() {}
@@ -94,6 +99,18 @@ object AgentLoop {
             isPaused = false
             synchronized(pauseLock) { pauseLock.notifyAll() }
         }
+    }
+
+    /** 硬终止：取消当前协程、当前工具调用和所有挂起的 LLM 请求。 */
+    fun abort() {
+        lastHardStopped = true
+        stopFlag.set(true)
+        try { LlmClient.cancelAll() } catch (_: Exception) { try { LlmClient.cancelCurrent() } catch (_: Exception) {} }
+        if (isPaused) {
+            isPaused = false
+            synchronized(pauseLock) { pauseLock.notifyAll() }
+        }
+        runJob?.cancel()
     }
 
     @Suppress("UNUSED_PARAMETER")
@@ -427,6 +444,8 @@ object AgentLoop {
         }
         isPaused = false
         stopFlag.set(false)
+        lastHardStopped = false
+        runJob = currentCoroutineContext()[Job]
         currentTask = userInput.take(40)
 
         ToolRegistry.init()
@@ -974,6 +993,7 @@ object AgentLoop {
             withContext(Dispatchers.Main) { callback.onError("Agent 执行异常: ${e.message}") }
         } finally {
 
+            if (runJob === currentCoroutineContext()[Job]) runJob = null
             runningFlag.set(false)
             isPaused = false
             currentTask = ""

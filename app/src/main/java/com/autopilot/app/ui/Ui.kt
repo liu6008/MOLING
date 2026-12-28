@@ -5,25 +5,73 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.animation.OvershootInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 
 object Ui {
+    const val ACCENT = 0xFF4F6BFF.toInt()
+    const val SOFT_BLUE = 0xFFEEF2FF.toInt()
     fun dp(ctx: Context, v: Int): Int = (v * ctx.resources.displayMetrics.density).toInt()
+    fun dpf(ctx: Context, v: Float): Int = (v * ctx.resources.displayMetrics.density + 0.5f).toInt()
 
-    fun card(ctx: Context, padding: Int = 16): LinearLayout =
+    fun card(ctx: Context, padding: Int = 16, elevationDp: Float = 0f): LinearLayout =
         LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(ctx, padding), dp(ctx, padding), dp(ctx, padding), dp(ctx, padding))
-            val bg = GradientDrawable()
-            bg.cornerRadius = dp(ctx, 16).toFloat()
-            bg.setColor(cardColor(ctx))
-            background = bg
+            background = rounded(ctx, cardColor(ctx), 16, 0x14000000, 1)
+            if (elevationDp > 0f) elevation = dpf(ctx, elevationDp).toFloat()
+            clipToPadding = false
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            lp.setMargins(dp(ctx, 16), dp(ctx, 8), dp(ctx, 16), dp(ctx, 8))
+            lp.setMargins(dp(ctx, 16), dp(ctx, 5), dp(ctx, 16), dp(ctx, 5))
             layoutParams = lp
         }
+
+    fun rounded(ctx: Context, color: Int, radiusDp: Int, strokeColor: Int = 0, strokeDp: Int = 0): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(ctx, radiusDp).toFloat()
+            if (strokeDp > 0 && strokeColor != 0) setStroke(dp(ctx, strokeDp).coerceAtLeast(1), strokeColor)
+        }
+
+    fun softPill(ctx: Context, text: String, fg: Int = ACCENT, bg: Int = SOFT_BLUE): TextView =
+        TextView(ctx).apply {
+            this.text = text
+            textSize = 11f
+            setTextColor(fg)
+            gravity = Gravity.CENTER
+            setPadding(dp(ctx, 9), dp(ctx, 3), dp(ctx, 9), dp(ctx, 3))
+            background = rounded(ctx, bg, 12)
+        }
+
+    /** 轻微果冻回弹：点击/触摸时缩小，抬手后回弹；不拦截正常点击事件。 */
+    fun jelly(view: View) {
+        view.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().cancel()
+                    v.animate().scaleX(0.94f).scaleY(0.94f).alpha(0.92f)
+                        .setDuration(90).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().cancel()
+                    v.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                        .setDuration(260)
+                        .setInterpolator(OvershootInterpolator(2.6f))
+                        .start()
+                }
+            }
+            false
+        }
+    }
+
+    fun clickable(view: View, action: () -> Unit) {
+        view.setOnClickListener { action() }
+        jelly(view)
+    }
 
     fun cardColor(ctx: Context): Int {
         val isDark = (ctx.resources.configuration.uiMode and
