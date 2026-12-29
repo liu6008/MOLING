@@ -13,7 +13,7 @@ object TtsPlayer {
     @Volatile private var playing = false
     @Volatile var listener: ((String) -> Unit)? = null
 
-    fun isPlaying(): Boolean = playing
+    fun isPlaying(): Boolean = playing || TtsStreamPlayback.isActive()
 
     private fun safeRelease(p: MediaPlayer?) {
         if (p == null) return
@@ -67,6 +67,7 @@ object TtsPlayer {
     fun resume() { mp?.let { if (!it.isPlaying) it.start() } }
 
     fun stop() {
+        try { TtsStreamPlayback.stop() } catch (_: Exception) {}
         queue.clear()
         safeRelease(mp)
         mp = null
@@ -75,6 +76,7 @@ object TtsPlayer {
     }
 
     fun release() {
+        try { TtsStreamPlayback.stop() } catch (_: Exception) {}
         queue.clear()
         safeRelease(mp)
         mp = null

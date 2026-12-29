@@ -20,34 +20,72 @@ class EdgeTtsAdapter : TtsAdapter {
 
     override suspend fun synth(ctx: Context, opt: TtsOptions, outFile: File): TtsResult =
         withContext(Dispatchers.IO) {
-            val text = opt.text.trim()
-            if (text.isEmpty()) throw TtsException("Edge(edge) 文本为空")
-
-            val gec = SecMsGecV2.generate()
-
-            val voice = opt.voice.ifBlank { DEFAULT_VOICE }
-
-            val rate = if (opt.rate != 0) signed(opt.rate.coerceIn(-50, 50)) + "%" else styleToRate(opt.style)
-            val pitch = signed(opt.pitch.coerceIn(-50, 50)) + "Hz"
-            val volume = signed(opt.volume.coerceIn(-50, 50)) + "%"
-            val ssml = buildSsml(voice, rate, pitch, volume, text)
-
-            val errors = mutableListOf<String>()
-            for (endpoint in listOf(NEW_WSS_BASE, LEGACY_WSS_BASE)) {
-                try {
-                    val data = synthesizeOnce(endpoint, gec, ssml)
-                    outFile.writeBytes(data)
-                    return@withContext TtsResult(outFile, "audio/mpeg")
-                } catch (e: TtsException) {
-                    errors.add(e.message ?: "未知错误")
-                } catch (e: Exception) {
-                    errors.add(e.message ?: e.javaClass.simpleName)
-                }
+            val audio = ByteArrayOutputStream()
+            runSynthesis(opt) { chunk ->
+                audio.write(chunk)
+                true
             }
-            throw TtsException(errors.joinToString("；"))
+            val data = audio.toByteArray()
+            if (data.isEmpty()) throw TtsException("Edge 返回音频为空")
+            outFile.writeBytes(data)
+            TtsResult(outFile, "audio/mpeg")
         }
 
-    private fun synthesizeOnce(endpoint: String, gec: String, ssml: String): ByteArray {
+    /**
+     * 阻塞式流式合成：每收到一块 MP3 数据就通过 [onChunk] 吐出去。
+     * 回调返回 false 表示外部已停止播放，应立即中断 WebSocket。
+     * TtsPlayer 的流式播放线程调用它；普通 synth 复用同一套协议解析。
+     */
+    fun streamBlocking(opt: TtsOptions, onChunk: (ByteArray) -> Boolean) {
+        runSynthesis(opt, onChunk)
+    }
+
+    private fun runSynthesis(opt: TtsOptions, onChunk: (ByteArray) -> Boolean) {
+        val text = opt.text.trim()
+        if (text.isEmpty()) throw TtsException("Edge(edge) 文本为空")
+
+        val gec = SecMsGecV2.generate()
+        val voice = opt.voice.ifBlank { DEFAULT_VOICE }
+        val rate = if (opt.rate != 0) signed(opt.rate.coerceIn(-50, 50)) + "%" else styleToRate(opt.style)
+        val pitch = signed(opt.pitch.coerceIn(-50, 50)) + "Hz"
+        val volume = signed(opt.volume.coerceIn(-50, 50)) + "%"
+        val ssml = buildSsml(voice, rate, pitch, volume, text)
+
+        val errors = mutableListOf<String>()
+        for (endpoint in listOf(NEW_WSS_BASE, LEGACY_WSS_BASE)) {
+            var produced = false
+            var aborted = false
+            try {
+                synthesizeOnce(endpoint, gec, ssml) { chunk ->
+                    if (aborted) return@synthesizeOnce false
+                    val keep = onChunk(chunk)
+                    if (!keep) {
+                        aborted = true
+                        return@synthesizeOnce false
+                    }
+                    produced = true
+                    true
+                }
+                return
+            } catch (e: TtsException) {
+                if (aborted) return
+                errors.add(e.message ?: "未知错误")
+            } catch (e: Exception) {
+                if (aborted) return
+                errors.add(e.message ?: e.javaClass.simpleName)
+            }
+            // 已经播出去一半的音频无法从头重试，直接报错，避免重复朗读
+            if (produced) throw TtsException(errors.lastOrNull() ?: "Edge 流式合成中断")
+        }
+        throw TtsException(errors.joinToString("；"))
+    }
+
+    private fun synthesizeOnce(
+        endpoint: String,
+        gec: String,
+        ssml: String,
+        onChunk: (ByteArray) -> Boolean
+    ) {
         val client = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
@@ -71,10 +109,10 @@ class EdgeTtsAdapter : TtsAdapter {
             .header("Sec-MS-GEC-Version", SEC_MS_GEC_VERSION)
             .build()
 
-        val audio = ByteArrayOutputStream()
         val done = CountDownLatch(1)
         var err: String? = null
         var gotTurnEnd = false
+        var gotAudio = false
 
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -94,13 +132,20 @@ class EdgeTtsAdapter : TtsAdapter {
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-
                 try {
                     val d = bytes.toByteArray()
                     if (d.size < 2) return
                     val headerLen = ((d[0].toInt() and 0xFF) shl 8) or (d[1].toInt() and 0xFF)
                     val start = headerLen + 2
-                    if (start < d.size) audio.write(d, start, d.size - start)
+                    if (start < d.size) {
+                        val chunk = d.copyOfRange(start, d.size)
+                        gotAudio = true
+                        if (!onChunk(chunk)) {
+                            err = "已取消"
+                            done.countDown()
+                            runCatching { webSocket.cancel() }
+                        }
+                    }
                 } catch (e: Exception) {
                     err = "Edge 音频解析失败: ${e.message}"
                     done.countDown()
@@ -130,13 +175,11 @@ class EdgeTtsAdapter : TtsAdapter {
 
         val ws = client.newWebSocket(request, listener)
         try {
-            val ok = done.await(60, TimeUnit.SECONDS)
-            if (!ok) throw TtsException("Edge 合成超时（60s）")
+            val ok = done.await(120, TimeUnit.SECONDS)
+            if (!ok) throw TtsException("Edge 合成超时（120s）")
             err?.let { throw TtsException(it) }
             if (!gotTurnEnd) throw TtsException("Edge 未收到 turn.end，可能被服务端中断")
-            val data = audio.toByteArray()
-            if (data.isEmpty()) throw TtsException("Edge 返回音频为空")
-            return data
+            if (!gotAudio) throw TtsException("Edge 返回音频为空")
         } finally {
             try { ws.cancel() } catch (_: Exception) {}
             try { client.dispatcher.executorService.shutdown() } catch (_: Exception) {}

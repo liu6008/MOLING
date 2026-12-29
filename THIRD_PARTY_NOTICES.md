@@ -17,6 +17,7 @@
 | AndroidX MultiDex | 2.0.1 | Apache-2.0 | https://developer.android.com/jetpack/androidx |
 | Gson | 2.10.1 | Apache-2.0 | https://github.com/google/gson |
 | OkHttp | 4.11.0 | Apache-2.0 | https://square.github.io/okhttp/ |
+| ExoPlayer (Media3 前身 AndroidX) | 2.19.1 | Apache-2.0 | https://github.com/google/ExoPlayer |
 | Shizuku API / Provider | 13.1.5 | MIT | https://github.com/RikkaApps/Shizuku-API |
 | Kotlin Coroutines Android | 1.7.3 | Apache-2.0 | https://github.com/Kotlin/kotlinx.coroutines |
 | Mozilla Rhino | 1.7.14 | MPL-2.0 | https://github.com/mozilla/rhino |

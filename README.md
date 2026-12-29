@@ -37,8 +37,8 @@ MOLING 是一个本地优先的 Android AI 自动化助手。它通过用户主�
 
 ## 当前版本
 
-- 版本：`4.01`
-- versionCode：`184`
+- 版本：`4.03`
+- versionCode：`186`
 - 包名：`com.autopilot.app.mod`
 - 最低系统：Android 8.0（API 26）
 - 目标系统：Android 13（API 33）
@@ -46,7 +46,7 @@ MOLING 是一个本地优先的 Android AI 自动化助手。它通过用户主�
 
 ## 安装
 
-1. 从 [Releases](https://github.com/liu6008/MOLING/releases/latest) 下载最新的 `MOLING-v4.01.apk`。
+1. 从 [Releases](https://github.com/liu6008/MOLING/releases/latest) 下载最新的 `MOLING-v4.03.apk`。
 2. 核对 `SHA256SUMS.txt` 中的 SHA-256。
 3. 在 Android 设备上允许“安装未知应用”后安装。
 4. 首次启动阅读并同意应用内《用户协议》与《隐私政策》，按需授予权限并配置自己的模型 API。
