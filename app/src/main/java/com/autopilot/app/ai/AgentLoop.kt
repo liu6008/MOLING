@@ -645,30 +645,41 @@ object AgentLoop {
 
                 if (resp.toolCalls.isEmpty()) {
 
-                    var lastResp = resp
+                    var fullText = resp.content
+                    var finish = resp.finishReason
                     var cont = 0
-                    while (lastResp.finishReason == "length" && lastResp.toolCalls.isEmpty() && cont < 3 && !stopFlag.get()) {
+                    while (finish == "length" && cont < 3 && !stopFlag.get()) {
                         cont++
                         withContext(Dispatchers.Main) {
                             callback.onMessage("（回答达到单次长度上限，正在自动续写第 $cont 段…）")
                         }
-                        messages.add(LlmClient.Msg("user", "继续，从断点接着写，不要重复上文，不要重新开头，不要加说明。"))
-                        lastResp = try {
+                        val contMessages = ArrayList(messages)
+                        contMessages.add(LlmClient.Msg("user", "继续，从断点接着写，不要重复上文，不要重新开头，不要加说明。"))
+                        val seg = StringBuilder()
+                        val contResp = try {
                             LlmClient.chatStream(
-                                model, messages, tools,
+                                model, contMessages, tools,
                                 deepThinking = deepThinking,
                                 reasoningEffort = reasoningEffort,
-                                onDelta = { delta ->
-                                    callback.onDelta(delta)
-                                },
-                                onReasoningDelta = { delta -> callback.onReasoningDelta(delta) }
+                                onDelta = { delta -> seg.append(delta) },
+                                onReasoningDelta = { }
                             )
                         } catch (e: Exception) {
                             com.autopilot.app.core.AppLogger.log("Agent", "续写失败（保留已生成内容）: ${e.message}")
                             break
                         }
-                        messages.add(LlmClient.Msg("assistant", lastResp.content, lastResp.toolCalls))
-                        if (lastResp.toolCalls.isNotEmpty()) break
+                        // 续写可能从开头重写或从断点重叠：合并重复前缀，只把真正新增的部分追加到当前气泡
+                        val segText = seg.toString().ifEmpty { contResp.content }
+                        val merged = mergeContinuation(fullText, segText)
+                        if (merged.length > fullText.length && merged.startsWith(fullText)) {
+                            val add = merged.substring(fullText.length)
+                            withContext(Dispatchers.Main) { callback.onDelta(add) }
+                        }
+                        com.autopilot.app.core.AppLogger.log("Agent",
+                            "自动续写第 $cont 段：原长=${fullText.length} 新段=${segText.length} 合并后=${merged.length}")
+                        fullText = merged
+                        finish = contResp.finishReason
+                        if (contResp.toolCalls.isNotEmpty()) break
                     }
                     break
                 }
@@ -1008,6 +1019,18 @@ object AgentLoop {
         messages
     }
 
+    /** 把自动续写的新段接到已有正文上：优先去掉重复开头/尾部重叠，避免整段发两遍。 */
+    private fun mergeContinuation(base: String, cont: String): String {
+        if (cont.isEmpty()) return base
+        if (base.isEmpty()) return cont
+        if (cont.startsWith(base)) return cont
+        if (base.startsWith(cont)) return base
+        val maxK = minOf(base.length, cont.length, 2000)
+        var k = maxK
+        while (k > 0 && !base.endsWith(cont.substring(0, k))) k--
+        return if (k > 0) base + cont.substring(k) else base + cont
+    }
+
     private suspend fun executeTool(
         toolId: String,
         argsJson: String,
@@ -1040,8 +1063,8 @@ object AgentLoop {
         } catch (e: Exception) {
 
             return ToolResult.fail(
-                "E_BAD_TOOL_ARGS: 工具参数不是合法 JSON，可能被长度上限截断。请缩短单次参数或改用分块写入后重试。" +
-                    "（解析错误: ${e.message}）"
+                "E_BAD_TOOL_ARGS: 工具参数不是合法 JSON（可能被输出长度截断或流式末尾重复）。已阻止执行该工具，半截参数没有传给工具。" +
+                    "请缩短单次参数、减少嵌套/条目，或拆成多次工具调用分别生成。（解析错误: ${e.message}）"
             )
         }
         val result = try {

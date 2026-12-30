@@ -57,6 +57,10 @@ import com.autopilot.app.engine.TaskEngine
 import com.autopilot.app.ui.ScheduleActivity
 import com.autopilot.app.ui.ScheduleAiDialog
 import com.autopilot.app.ui.Ui
+import com.autopilot.app.visual.ChartSpec
+import com.autopilot.app.visual.TableSpec
+import com.autopilot.app.visual.ViewSpec
+import com.autopilot.app.visual.VisualRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -85,6 +89,8 @@ class ChatActivity : AppCompatActivity() {
     private var chipSeenActive = false
 
     private val hiddenToolLines = HashMap<String, TextView>()
+    /** 暂存可视化工具的原始参数（toolCallId → args），工具返回成功后再规范化并挂到 tool 消息上。 */
+    private val uiToolArgs = HashMap<String, String>()
 
     private var compressStatusText: TextView? = null
     private var firstResume = true
@@ -109,6 +115,9 @@ class ChatActivity : AppCompatActivity() {
     private var currentModel: ModelConfig? = null
     private var conversation: Conversation? = null
     private var sending = false
+    /** 只允许最新一次发送任务更新聊天气泡，防止旧任务/并发任务在内存里留下半截或重复气泡。 */
+    private var streamSeq = 0
+    private var pendingSendRunnable: Runnable? = null
     private var deepThinkingEnabled = false
     private var thinkEffort = "medium"
     private var deepBar: LinearLayout? = null
@@ -1760,7 +1769,10 @@ class ChatActivity : AppCompatActivity() {
         if (msgs.isEmpty()) { showWelcome(); return }
         for ((msgIndex, m) in msgs.withIndex()) {
 
-            if (m.role == "tool") continue
+            if (m.role == "tool") {
+                if (m.uiBlock.isNotBlank()) addVisualBlock(m.uiBlock)
+                continue
+            }
             if (m.role == "assistant" && (m.content.startsWith("[思考]") || m.content.startsWith("[调用工具]"))) {
 
                 if (m.content.startsWith("[调用工具]")) {
@@ -1777,7 +1789,11 @@ class ChatActivity : AppCompatActivity() {
 
             val display = if (shown.length > 20000)
                 shown.take(20000) + "\n…（内容过长，已截断）" else shown
-            addBubble(m.role, display, m.time, msgIndex, display)
+            if (m.role == "assistant" && containsMarkdownTable(display)) {
+                renderAssistantRich(display, m.time, msgIndex, display)
+            } else {
+                addBubble(m.role, display, m.time, msgIndex, display)
+            }
         }
         scrollToBottom()
     }
@@ -2217,6 +2233,110 @@ class ChatActivity : AppCompatActivity() {
         }
     }
 
+    private fun isVisualTool(name: String): Boolean {
+        val id = name.replace("__", ".")
+        return id == "ui.table" || id == "ui.chart" || id == "ui.view"
+    }
+
+    /** 把工具参数规范化成可视化 JSON（只保留展示需要的字段）；失败返回 null，不影响聊天。 */
+    private fun normalizeVisualBlock(toolName: String, args: String): String? {
+        return try {
+            val id = toolName.replace("__", ".")
+            val o = JSONObject(args)
+            val specJson = when (id) {
+                "ui.table" -> TableSpec.parse(o).toJson()
+                "ui.chart" -> ChartSpec.parse(o).toJson()
+                "ui.view" -> ViewSpec.parse(o).toJson()
+                else -> return null
+            }
+            specJson.toString()
+        } catch (e: Exception) {
+            Log.w("ChatActivity", "可视化数据规范化失败（${toolName}）：${e.message}")
+            null
+        }
+    }
+
+    private val mdTableSep = Regex("^\\s*\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)+\\|?\\s*$")
+
+    private fun mdTableRow(line: String): List<String> {
+        var t = line.trim()
+        if (t.startsWith("|")) t = t.substring(1)
+        if (t.endsWith("|")) t = t.dropLast(1)
+        return t.split("|").map { c ->
+            c.trim().replace("**", "").replace("__", "").replace("`", "").replace("<br>", " / ").replace("<br/>", " / ")
+        }
+    }
+
+    private fun containsMarkdownTable(text: String): Boolean {
+        val lines = text.lines()
+        for (i in 0 until lines.size - 1) {
+            if (lines[i].contains("|") && mdTableSep.matches(lines[i + 1])) return true
+        }
+        return false
+    }
+
+    /** 把普通回复里的 Markdown 表格识别为可视化表格卡片；其余文本仍按原气泡展示。 */
+    private fun renderAssistantRich(text: String, time: Long, msgIndex: Int, actionText: String) {
+        val lines = text.lines()
+        val buf = StringBuilder()
+        var i = 0
+        fun flush() {
+            val seg = buf.toString().trim()
+            buf.setLength(0)
+            if (seg.isNotEmpty()) addBubble("assistant", seg, time, msgIndex, if (seg == text.trim()) actionText else seg)
+        }
+        while (i < lines.size) {
+            val line = lines[i]
+            if (i < lines.size - 1 && line.contains("|") && mdTableSep.matches(lines[i + 1])) {
+                val cols = mdTableRow(line)
+                if (cols.size >= 2 && cols.size <= 12) {
+                    val rows = ArrayList<List<String>>()
+                    var j = i + 2
+                    while (j < lines.size && lines[j].contains("|") && lines[j].isNotBlank()) {
+                        val cells = mdTableRow(lines[j])
+                        if (cells.any { it.isNotEmpty() }) {
+                            rows.add(ArrayList((0 until cols.size).map { c -> cells.getOrNull(c) ?: "" }))
+                        }
+                        if (rows.size >= TableSpec.MAX_ROWS) break
+                        j++
+                    }
+                    if (rows.isNotEmpty()) {
+                        flush()
+                        try {
+                            val o = JSONObject()
+                            o.put("columns", org.json.JSONArray(cols))
+                            val ra = org.json.JSONArray()
+                            for (r in rows) ra.put(org.json.JSONArray(r))
+                            o.put("rows", ra)
+                            val block = TableSpec.parse(o).toJson().toString()
+                            addVisualBlock(block)
+                        } catch (e: Exception) {
+                            // 解析失败时退回原始文本，避免丢内容
+                            buf.append(line).append("\n")
+                            for (k in i + 2 until j) buf.append(lines[k]).append("\n")
+                        }
+                        i = j
+                        continue
+                    }
+                }
+            }
+            buf.append(line).append("\n")
+            i++
+        }
+        flush()
+    }
+
+    private fun addVisualBlock(json: String) {
+        val view = try {
+            VisualRenderer.build(this, json)
+        } catch (e: Exception) {
+            Log.w("ChatActivity", "可视化卡片构建失败：${e.message}")
+            null
+        } ?: return
+        msgContainer.addView(view)
+        scrollToBottom()
+    }
+
     private fun updateHeader() {
         val conv = conversation
         titleLabel.text = conv?.title?.ifEmpty { null } ?: "MOLING"
@@ -2236,10 +2356,17 @@ class ChatActivity : AppCompatActivity() {
             AgentLoop.stop()
             toast("已中断当前任务，发送新消息")
 
-            mainHandler.postDelayed({ doSend(text) }, 300)
+            pendingSendRunnable?.let { mainHandler.removeCallbacks(it) }
+            val r = Runnable {
+                pendingSendRunnable = null
+                doSend(text)
+            }
+            pendingSendRunnable = r
+            mainHandler.postDelayed(r, 300)
             return
         }
-        sending = false
+        if (sending) { toast("正在回复中，请稍候…"); return }
+        pendingSendRunnable?.let { mainHandler.removeCallbacks(it); pendingSendRunnable = null }
         doSend(text)
     }
 
@@ -2251,6 +2378,7 @@ class ChatActivity : AppCompatActivity() {
     ) {
         val cfg = currentModel
         if (cfg == null) { pickModelIfNeeded(); return }
+        val mySeq = ++streamSeq
         val imgB64s = if (usePending) pendingImages.map { it.b64 } else emptyList()
 
         run {
@@ -2323,6 +2451,7 @@ class ChatActivity : AppCompatActivity() {
         startStatChip()
 
         hiddenToolLines.clear()
+        uiToolArgs.clear()
         com.autopilot.app.ui.FloatingStatus.onTurnStart()
         lifecycleScope.launch {
             AgentLoop.run(
@@ -2340,6 +2469,7 @@ class ChatActivity : AppCompatActivity() {
                     var lastDelta = ""
 
                     override fun onThinking() {
+                        if (mySeq != streamSeq) return
 
                         if (compressing || compressStatusText?.visibility == View.VISIBLE) {
                             compressing = false
@@ -2366,6 +2496,7 @@ class ChatActivity : AppCompatActivity() {
                         }
                     }
                     override fun onReasoningDelta(delta: String) {
+                        if (mySeq != streamSeq) return
                         reasoningContent.append(delta)
                         if (currentReasoningBubble == null) {
                             removeThinking()
@@ -2375,6 +2506,7 @@ class ChatActivity : AppCompatActivity() {
                         }
                     }
                     override fun onDelta(delta: String) {
+                        if (mySeq != streamSeq) return
 
                         if (delta == lastDelta) return
                         lastDelta = delta
@@ -2390,7 +2522,11 @@ class ChatActivity : AppCompatActivity() {
                         }
                     }
                     override fun onToolCall(toolName: String, args: String, callId: String) {
+                        if (mySeq != streamSeq) return
 
+                        if (isVisualTool(toolName)) {
+                            uiToolArgs[callId.ifEmpty { toolName }] = args
+                        }
                         if (aiContent.isNotBlank()) {
                             remember(ChatMsg("assistant", aiContent.toString()))
                         }
@@ -2414,17 +2550,24 @@ class ChatActivity : AppCompatActivity() {
                         com.autopilot.app.ui.FloatingStatus.onToolCall(toolName)
                     }
                     override fun onToolResult(toolName: String, result: String, success: Boolean, toolCallId: String) {
-                        remember(ChatMsg("tool", result, toolCallId))
+                        if (mySeq != streamSeq) return
+                        val toolKey = toolCallId.ifEmpty { toolName }
+                        val rawArgs = if (isVisualTool(toolName)) uiToolArgs.remove(toolKey) else null
+                        var uiBlock = ""
+                        if (success && rawArgs != null) {
+                            uiBlock = normalizeVisualBlock(toolName, rawArgs).orEmpty()
+                        }
+                        remember(ChatMsg("tool", result, toolCallId, uiBlock = uiBlock))
 
                         if (Store.hideToolDetail()) {
-                            val key = toolCallId.ifEmpty { toolName }
-                            val line = hiddenToolLines.remove(key)
+                            val line = hiddenToolLines.remove(toolKey)
                             val text = if (success) "✓ 执行完成 ${prettyTool(toolName)} 工具"
                             else "✕ ${prettyTool(toolName)} 工具执行失败"
                             if (line != null) line.text = text else addProcessBubble(text)
                         } else {
                             addToolResultBubble(toolName, result, success)
                         }
+                        if (uiBlock.isNotEmpty()) addVisualBlock(uiBlock)
                         com.autopilot.app.ui.FloatingStatus.onToolResult(toolName, success)
                     }
                     override fun onMessage(text: String) {
@@ -2434,6 +2577,7 @@ class ChatActivity : AppCompatActivity() {
 
                     }
                     override fun onError(error: String) {
+                        if (mySeq != streamSeq) return
                         compressing = false
                         compressStatusText?.visibility = View.GONE
                         statusBar?.visibility = View.GONE
@@ -2457,6 +2601,7 @@ class ChatActivity : AppCompatActivity() {
                         renderPauseButton(false)
                     }
                     override fun onFinished() {
+                        if (mySeq != streamSeq) return
                         compressing = false
 
                         val finalText = aiContent.toString()
@@ -2490,7 +2635,13 @@ class ChatActivity : AppCompatActivity() {
                         saveConversation()
                         // 刚流式输出的消息也要支持长按菜单（复制/选文本/重新生成/朗读）
                         if (finalBubble != null && finalMsgIndex >= 0 && finalText.isNotBlank()) {
-                            bindMessageActions(finalBubble, finalMsgIndex, "assistant", finalText)
+                            if (containsMarkdownTable(finalText)) {
+                                (finalBubble.parent as? ViewGroup)?.removeView(finalBubble)
+                                val msgTime = conv.messages.getOrNull(finalMsgIndex)?.time ?: 0L
+                                renderAssistantRich(finalText, msgTime, finalMsgIndex, finalText)
+                            } else {
+                                bindMessageActions(finalBubble, finalMsgIndex, "assistant", finalText)
+                            }
                         }
                     }
                 }

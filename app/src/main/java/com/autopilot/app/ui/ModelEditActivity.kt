@@ -92,7 +92,7 @@ class ModelEditActivity : AppCompatActivity() {
             temperature = findViewById<TextInputEditText>(R.id.et_temp).text?.toString()?.trim()
                 ?.toDoubleOrNull()?.coerceIn(0.0, 2.0) ?: 0.7
             maxTokens = findViewById<TextInputEditText>(R.id.et_tokens).text?.toString()?.trim()
-                ?.toIntOrNull() ?: 2048
+                ?.toIntOrNull()?.coerceAtLeast(0) ?: 0
             tested = Store.getModel(editingId)?.tested ?: false
 
             val newKey = findViewById<TextInputEditText>(R.id.et_key).text?.toString().orEmpty()
@@ -111,7 +111,7 @@ class ModelEditActivity : AppCompatActivity() {
     private fun fromJson(o: JSONObject): ModelConfig = ModelConfig().apply {
         id = o.optString("id"); name = o.optString("name"); baseUrl = o.optString("baseUrl")
         apiKey = o.optString("apiKey"); model = o.optString("model")
-        temperature = o.optDouble("temperature", 0.7); maxTokens = o.optInt("maxTokens", 8192)
+        temperature = o.optDouble("temperature", 0.7); maxTokens = o.optInt("maxTokens", 0)
         topP = o.optDouble("topP", 1.0); extraHeaders = o.optString("extraHeaders")
         customPath = o.optString("customPath"); tested = o.optBoolean("tested"); note = o.optString("note")
     }

@@ -45,7 +45,6 @@ object DeepSeekApi {
         val payload = JSONObject()
             .put("model", model)
             .put("stream", false)
-            .put("max_tokens", 4096)
             .put("thinking", JSONObject().put("type", if (thinking) "enabled" else "disabled"))
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
         val conn = open("$BASE/chat/completions", apiKey, "POST", payload.toString())

@@ -10,7 +10,7 @@ data class ModelConfig(
     var apiKey: String = "",
     var model: String = "",
     var temperature: Double = 0.7,
-    var maxTokens: Int = 8192,
+    var maxTokens: Int = 0,
     var topP: Double = 1.0,
     var extraHeaders: String = "",
     var customPath: String = "",

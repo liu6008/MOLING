@@ -178,6 +178,7 @@ object ToolRegistry {
         TermuxTools.registerAll()
         ManagerTools.registerAll()
         OcrTool.register()
+        UiTools.registerAll()
         AgentTools.registerAll()
         GroupTools.registerAll()
 

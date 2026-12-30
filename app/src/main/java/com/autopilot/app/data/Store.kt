@@ -22,6 +22,7 @@ object Store {
     private const val K_LAZY_TOOLS = "testlab_lazy_tools"
     private const val K_TOOL_SEARCH = "tool_search_v2"
     private const val K_LAZY_DEFAULT_V398 = "lazy_default_on_v398"
+    private const val K_MAX_TOKENS_UNLIMITED_V405 = "max_tokens_unlimited_v405"
     private const val K_THINK_EFFORT = "chat_think_effort"
     private const val K_PLUGIN_LAZY = "plugin_center_lazy"
     private const val K_CHAT_ONLY = "testlab_chat_only"
@@ -74,6 +75,25 @@ object Store {
                     .putBoolean(K_LAZY_TOOLS, true)
                     .putBoolean(K_LAZY_DEFAULT_V398, true)
                     .apply()
+            }
+        } catch (_: Exception) {}
+        // v4.05：模型输出改为不限制；一次性把旧版本保存的输出上限清零（0 = 请求不传 max_tokens）
+        try {
+            if (!sp.getBoolean(K_MAX_TOKENS_UNLIMITED_V405, false)) {
+                val raw = sp.getString(K_MODELS, null)
+                if (!raw.isNullOrBlank()) {
+                    val arr = JSONArray(raw)
+                    var changed = false
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        if (o.optInt("maxTokens", 0) != 0) {
+                            o.put("maxTokens", 0)
+                            changed = true
+                        }
+                    }
+                    if (changed) sp.edit().putString(K_MODELS, arr.toString()).apply()
+                }
+                sp.edit().putBoolean(K_MAX_TOKENS_UNLIMITED_V405, true).apply()
             }
         } catch (_: Exception) {}
     }
@@ -166,7 +186,7 @@ object Store {
         apiKey = o.optString("apiKey")
         model = o.optString("model")
         temperature = o.optDouble("temperature", 0.7)
-        maxTokens = o.optInt("maxTokens", 8192)
+        maxTokens = o.optInt("maxTokens", 0)
         topP = o.optDouble("topP", 1.0)
         extraHeaders = o.optString("extraHeaders")
         customPath = o.optString("customPath")
@@ -545,7 +565,7 @@ object Store {
                     m.id = o.optString("id", newId()); m.name = o.optString("name")
                     m.baseUrl = o.optString("baseUrl"); m.apiKey = o.optString("apiKey")
                     m.model = o.optString("model"); m.temperature = o.optDouble("temperature", 0.7)
-                    m.maxTokens = o.optInt("maxTokens", 8192); m.topP = o.optDouble("topP", 1.0)
+                    m.maxTokens = o.optInt("maxTokens", 0); m.topP = o.optDouble("topP", 1.0)
                     m.extraHeaders = o.optString("extraHeaders"); m.customPath = o.optString("customPath")
                     m.note = o.optString("note")
                     list.add(m)

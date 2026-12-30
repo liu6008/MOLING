@@ -19,7 +19,10 @@ object ChatStore {
 
         val isSummary: Boolean = false,
 
-        val time: Long = 0L
+        val time: Long = 0L,
+
+        /** 聊天内可视化数据（规范化 JSON）；只挂在 role=tool 的消息上，不进入 LLM 上下文。 */
+        val uiBlock: String = ""
     )
 
     data class Conversation(
@@ -205,7 +208,10 @@ object ChatStore {
             val content = m.optString("content")
 
             val isSummary = m.optBoolean("isSummary", false)
-            conv.messages.add(Msg(m.optString("role"), content, m.optString("tool_call_id", ""), tcs, isSummary, m.optLong("time", 0L)))
+            conv.messages.add(Msg(
+                m.optString("role"), content, m.optString("tool_call_id", ""), tcs, isSummary,
+                m.optLong("time", 0L), m.optString("ui_block", "")
+            ))
         }
         return conv
     }
@@ -220,6 +226,7 @@ object ChatStore {
             if (m.time > 0) mo.put("time", m.time)
             if (m.isSummary) mo.put("isSummary", true)
             if (m.toolCallId.isNotEmpty()) mo.put("tool_call_id", m.toolCallId)
+            if (m.uiBlock.isNotEmpty()) mo.put("ui_block", m.uiBlock)
             if (m.toolCalls.isNotEmpty()) {
                 val tcs = JSONArray()
                 for (tc in m.toolCalls) {

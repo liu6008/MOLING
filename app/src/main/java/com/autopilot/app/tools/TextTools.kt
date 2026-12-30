@@ -10,8 +10,7 @@ import java.util.Locale
 object TextTools {
 
     private suspend fun ai(
-        ctx: ToolContext, instruction: String, input: String,
-        maxTokens: Int = 1024
+        ctx: ToolContext, instruction: String, input: String
     ): ToolResult {
         return try {
             val out = ctx.llm(listOf(

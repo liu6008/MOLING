@@ -72,6 +72,11 @@ object LlmClient {
         return if (path.startsWith("http")) path else base + (if (path.startsWith("/")) path else "/$path")
     }
 
+    private fun applyMaxTokens(body: JSONObject, cfg: ModelConfig, override: Int? = null) {
+        val limit = override ?: cfg.maxTokens
+        if (limit > 0) body.put("max_tokens", limit) else body.remove("max_tokens")
+    }
+
     suspend fun chat(
         cfg: ModelConfig,
         messages: List<Msg>,
@@ -90,7 +95,7 @@ object LlmClient {
         }
         body.put("messages", arr)
         body.put("temperature", temperature ?: cfg.temperature)
-        body.put("max_tokens", maxTokens ?: cfg.maxTokens)
+        applyMaxTokens(body, cfg, maxTokens)
         body.put("top_p", topP ?: cfg.topP)
 
         val reqBuilder = Request.Builder().url(chatEndpoint(cfg))
@@ -121,7 +126,7 @@ object LlmClient {
         val msg = JSONObject().put("role", "user").put("content", content)
         body.put("messages", JSONArray().put(msg))
         body.put("temperature", cfg.temperature)
-        body.put("max_tokens", cfg.maxTokens)
+        applyMaxTokens(body, cfg)
 
         val reqBuilder = Request.Builder().url(chatEndpoint(cfg))
         val key = Store.decryptKey(cfg)
@@ -203,7 +208,7 @@ object LlmClient {
     }
 
     suspend fun testConnection(cfg: ModelConfig): Pair<Boolean, String> = try {
-        val r = chat(cfg, listOf(Msg("user", "ping，请只回复 pong")), maxTokens = 16)
+        val r = chat(cfg, listOf(Msg("user", "ping，请只回复 pong")))
         Pair(true, r.take(120))
     } catch (e: Exception) {
         Pair(false, e.message ?: "未知错误")
@@ -259,7 +264,7 @@ object LlmClient {
         }
         body.put("messages", arr)
         body.put("temperature", temperature ?: cfg.temperature)
-        body.put("max_tokens", maxTokens ?: cfg.maxTokens)
+        applyMaxTokens(body, cfg, maxTokens)
         if (tools != null && tools.length() > 0) {
             body.put("tools", tools)
             body.put("tool_choice", "auto")
@@ -317,7 +322,7 @@ object LlmClient {
         }
         body.put("messages", arr)
         body.put("temperature", cfg.temperature)
-        body.put("max_tokens", cfg.maxTokens)
+        applyMaxTokens(body, cfg)
         body.put("stream", true)
 
         if (chatEndpoint(cfg).contains("api.deepseek.com")) {
@@ -339,7 +344,7 @@ object LlmClient {
             while (it.hasNext()) { val k = it.next(); reqBuilder.header(k, hdrs.getString(k)) }
         } catch (_: Exception) { }
 
-        com.autopilot.app.core.AppLogger.log("Llm", "流式请求 model=${cfg.model} url=${chatEndpoint(cfg)} 消息数=${messages.size} 工具数=${tools?.length()?:0} 思考=$deepThinking 强度=$reasoningEffort")
+        com.autopilot.app.core.AppLogger.log("Llm", "流式请求 model=${cfg.model} url=${chatEndpoint(cfg)} 消息数=${messages.size} 工具数=${tools?.length()?:0} 输出上限=${if (cfg.maxTokens > 0) cfg.maxTokens.toString() else "不限"} 思考=$deepThinking 强度=$reasoningEffort")
         val call = client(120).newCall(reqBuilder.post(body.toString().toRequestBody(jsonType)).build())
         if (cancelKey != null) keyedCalls[cancelKey] = call
         val resp = try { trackedCall(call) { it } } finally {
@@ -356,6 +361,7 @@ object LlmClient {
         val fullReasoning = StringBuilder()
         val toolCallMap = mutableMapOf<Int, ToolCall>()
         val toolCallOrder = mutableListOf<Int>()
+        val argChunks = mutableMapOf<Int, MutableList<String>>()
         var finishReason = ""
 
         var promptTokens = 0
@@ -427,6 +433,10 @@ object LlmClient {
                                 )
                                 toolCallMap[idx] = newTc
                                 toolCallOrder.add(idx)
+                                if (newTc.arguments.isNotEmpty()) {
+                                    lastArgDelta[idx] = newTc.arguments
+                                    argChunks.getOrPut(idx) { mutableListOf() }.add(newTc.arguments)
+                                }
                             } else {
                                 val fn = tc.optJSONObject("function")
                                 val argDelta = if (fn == null || fn.isNull("arguments")) "" else fn.optString("arguments", "")
@@ -434,7 +444,10 @@ object LlmClient {
                                 val nameDelta = if (fn == null || fn.isNull("name")) "" else fn.optString("name", "")
 
                                 val dupArg = argDelta.isNotEmpty() && argDelta == lastArgDelta[idx]
-                                if (argDelta.isNotEmpty()) lastArgDelta[idx] = argDelta
+                                if (argDelta.isNotEmpty()) {
+                                    lastArgDelta[idx] = argDelta
+                                    argChunks.getOrPut(idx) { mutableListOf() }.add(argDelta)
+                                }
                                 toolCallMap[idx] = existing.copy(
                                     id = existing.id.ifEmpty { idDelta },
                                     name = existing.name.ifEmpty { nameDelta },
@@ -471,12 +484,65 @@ object LlmClient {
             if (tail.isNotEmpty() && tail != "[DONE]") handleFrame(tail)
         }
 
-        val toolCalls = toolCallOrder.mapNotNull { toolCallMap[it] }
-            .filter { it.name.isNotEmpty() }
+        val toolCalls = toolCallOrder.mapNotNull { idx ->
+            val tc = toolCallMap[idx] ?: return@mapNotNull null
+            val fixed = repairToolArgs(argChunks[idx].orEmpty(), tc.arguments)
+            if (fixed != tc.arguments) {
+                com.autopilot.app.core.AppLogger.log("Llm",
+                    "修复流式工具参数：${tc.name} 原长=${tc.arguments.length} 修复后=${fixed.length}")
+            }
+            tc.copy(arguments = fixed)
+        }.filter { it.name.isNotEmpty() }
         ChatResponse(
             fullContent.toString(), toolCalls, fullReasoning.toString(), finishReason,
             promptTokens, completionTokens, cacheHitTokens
         )
+    }
+
+    private fun isValidArgsJson(s: String): Boolean {
+        val t = s.trim()
+        if (t.isEmpty()) return false
+        return try { JSONObject(t); true } catch (_: Exception) { false }
+    }
+
+    /**
+     * 流式工具参数收尾修复：兼容部分中转/模型末尾把片段发两遍（第一遍不完整、第二遍完整）的毛病。
+     * 只有在原始拼接不是合法 JSON 时才尝试替换/去重，正常流不受影响。
+     */
+    private fun repairToolArgs(chunks: List<String>, current: String): String {
+        if (isValidArgsJson(current) || chunks.isEmpty()) return current
+
+        // 方案一：如果新片段完整包含上一段（上一段是不完整的重发），用新片段替换上一段。
+        val stack = ArrayList<String>()
+        for (c in chunks) {
+            if (c.isEmpty()) continue
+            if (stack.isNotEmpty()) {
+                val prev = stack[stack.size - 1]
+                if (c == prev) continue
+                if (c.length > prev.length && c.startsWith(prev)) {
+                    stack[stack.size - 1] = c
+                    continue
+                }
+            }
+            stack.add(c)
+        }
+        val completed = stack.joinToString("")
+        if (isValidArgsJson(completed)) return completed
+
+        // 方案二：按“已有内容尾部 = 新片段头部”的最长重叠合并，兼容整段尾部重发。
+        val sb = StringBuilder()
+        for (c in chunks) {
+            if (c.isEmpty()) continue
+            if (sb.isEmpty()) { sb.append(c); continue }
+            val maxK = minOf(sb.length, c.length, 400)
+            var k = maxK
+            while (k > 0 && !sb.endsWith(c.substring(0, k))) k--
+            if (k == c.length) continue
+            sb.append(c.substring(k))
+        }
+        val overlap = sb.toString()
+        if (isValidArgsJson(overlap)) return overlap
+        return if (completed.length > current.length) completed else current
     }
 
     private fun parseToolResponse(json: String): ChatResponse {
