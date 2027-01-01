@@ -48,6 +48,7 @@ class ApiSkillEditActivity : AppCompatActivity() {
     private var purposeSp: Spinner? = null
     private var countInput: TextInputEditText? = null
     private var contentSw: Switch? = null
+    private var streamSw: Switch? = null
 
     private var initVendor = 0
 
@@ -180,7 +181,10 @@ class ApiSkillEditActivity : AppCompatActivity() {
     private fun applyVendor(v: SkillStore.Vendor) {
         etBase.setText(v.baseUrl)
         etModel.setText(v.model)
-        if (skill == ApiSkills.TTS) rebuildVoices(v.id, v.voice)
+        if (skill == ApiSkills.TTS) {
+            rebuildVoices(v.id, v.voice)
+            streamSw?.isChecked = (v.id == "edge")
+        }
         if (etName.text?.toString().isNullOrBlank() || SkillStore.vendors(skill).any { it.label == etName.text?.toString() }) {
             etName.setText(v.label)
         }
@@ -201,6 +205,7 @@ class ApiSkillEditActivity : AppCompatActivity() {
     private fun buildTtsFields(ll: LinearLayout) {
         val ctx = this
         val provider = cfg.providerOf().ifBlank { "edge" }
+        val extra = cfg.extraJson()
 
         ll.addView(label("音色"))
         val list = TtsStore.voices(provider)
@@ -208,6 +213,20 @@ class ApiSkillEditActivity : AppCompatActivity() {
             list.firstOrNull { it.first == cfg.voice }?.second ?: list.first().second).apply {
             ll.addView(this, matchWidth())
         }
+
+        streamSw = Switch(ctx).apply {
+            text = "是否启用流式输出（边合成边播放）"
+            textSize = 14f
+            isChecked = extra.optBoolean("stream", provider == "edge")
+            setPadding(0, Ui.dp(ctx, 12), 0, 0)
+        }
+        ll.addView(streamSw)
+        ll.addView(Ui.text(
+            ctx,
+            "开启后：微软 Edge / DeepSeek 边接收音频边朗读，速度更快；关闭则合成完整音频后再播放。\n" +
+                    "讯飞密钥请按 AppId|APIKey|APISecret 填写；OpenAI 兼容/中转填写服务商给你的 Key 即可。",
+            11, Ui.textColor(ctx, true)
+        ).apply { setPadding(0, Ui.dp(ctx, 4), 0, 0) })
     }
 
     private fun buildSearchFields(ll: LinearLayout) {
@@ -303,6 +322,7 @@ class ApiSkillEditActivity : AppCompatActivity() {
                 val idx = voiceSp?.selectedItemPosition ?: 0
                 c.voice = voices.getOrNull(idx)?.first ?: ""
                 extra.put("format", if (provider == "edge" || provider == "mimo") "mp3" else "wav")
+                extra.put("stream", streamSw?.isChecked ?: (provider == "edge"))
             }
             ApiSkills.SEARCH -> {
                 extra.put("count", countInput?.text?.toString()?.toIntOrNull()?.coerceIn(1, 50) ?: 10)
@@ -325,7 +345,12 @@ class ApiSkillEditActivity : AppCompatActivity() {
         }
         SkillStore.upsert(this, c)
 
-        if (skill == ApiSkills.TTS) TtsStore.setEnabled(this, true)
+        if (skill == ApiSkills.TTS) {
+            TtsStore.setEnabled(this, true)
+            val p = c.providerOf().ifBlank { "edge" }
+            TtsStore.setProvider(this, p)
+            TtsStore.setStream(this, c.extraJson().optBoolean("stream", p == "edge"), p)
+        }
         toast("已保存")
         finish()
     }
@@ -390,7 +415,7 @@ class ApiSkillEditActivity : AppCompatActivity() {
                         else -> false to "HTTP ${resp.code}"
                     }
                 }
-                ApiSkills.TTS -> true to "Edge 为第三方非官方免费通道，仅供个人低频体验，请勿商用或高频调用"
+                ApiSkills.TTS -> true to "配置已记录，保存后请点击 AI 回复下方的喇叭试听（Edge 为第三方免费通道，仅供个人低频体验）"
                 else -> true to "无需测试"
             }
         } catch (e: Exception) {

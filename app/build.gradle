@@ -13,8 +13,8 @@ android {
         minSdk 26
         targetSdk 33
 
-        versionCode 189
-        versionName "4.06"
+        versionCode 192
+        versionName "4.09"
         multiDexEnabled true
     }
 

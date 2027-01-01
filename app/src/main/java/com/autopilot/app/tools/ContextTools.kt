@@ -13,10 +13,12 @@ object ContextTools {
             override val id = "sys.list_available_tools"
             override val name = "获取可用工具列表"
             override val category = "高级工具"
-            override val desc = "查看当前对话模式下 AI 可用的全部工具清单（含名称、分类、用途）。用户问“你现在有什么工具/你会做什么”时调用；聊天模式下列出的是聊天模式开放的工具表，工作模式下列出全部启用工具。"
+            override val desc = "查看当前模式下 AI 可用的全部工具清单（含名称、分类、用途）。用户问“你现在有什么工具/你会做什么”时调用；对话模式、工作模式、完全模式分别只列出该模式允许的工具。"
             override val params: List<ToolParam> = emptyList()
             override suspend fun run(ctx: ToolContext, p: JSONObject): ToolResult {
-                val tools = if (Store.isChatOnly()) ChatOnlySupport.allowedTools() else PromptManager.agentTools()
+                val mode = Store.interactionMode()
+                val tools = if (mode == com.autopilot.app.data.InteractionMode.CHAT) ChatOnlySupport.allowedTools()
+                    else PromptManager.agentTools(com.autopilot.app.ai.ToolPolicy.allowedIds(mode))
                 if (tools.isEmpty()) return ToolResult.ok("当前模式没有可用工具。")
 
                 return ToolResult.ok(

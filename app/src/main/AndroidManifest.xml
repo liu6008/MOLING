@@ -156,6 +156,14 @@
             android:exported="false"
             android:theme="@style/Theme.AutoPilot" />
         <activity
+            android:name=".ui.WorkspacePickerActivity"
+            android:exported="false"
+            android:theme="@style/Theme.AutoPilot" />
+        <activity
+            android:name=".ui.UserManualActivity"
+            android:exported="false"
+            android:theme="@style/Theme.AutoPilot" />
+        <activity
             android:name=".ui.JsEngineActivity"
             android:exported="false"
             android:theme="@style/Theme.AutoPilot" />

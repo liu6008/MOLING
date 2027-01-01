@@ -43,6 +43,8 @@ object TtsStreamPlayback {
         val tmpFile = File(cacheFile.parentFile, cacheFile.name + ".part")
         var player: ExoPlayer? = null
         @Volatile var stopped = false
+        @Volatile var paused = false
+        @Volatile var startedNotified = false
     }
 
     fun isActive(): Boolean = active != null
@@ -88,13 +90,19 @@ object TtsStreamPlayback {
             player.setMediaSource(mediaSource)
             player.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY && active === s && !s.startedNotified) {
+                        s.startedNotified = true
+                        TtsPlayer.notifyStreamState("started")
+                    }
                     if (playbackState == Player.STATE_ENDED && active === s) {
+                        TtsPlayer.notifyStreamState("finished")
                         mainHandler.post { if (active === s) cleanup(s) }
                     }
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
                     AppLogger.log("Tts", "流式播放失败: ${error.message}")
+                    TtsPlayer.notifyStreamState("error")
                     mainHandler.post { if (active === s) cleanup(s) }
                 }
             })
@@ -155,6 +163,29 @@ object TtsStreamPlayback {
             releasePlayer(p)
         }
     }
+
+    fun pause() {
+        active?.paused = true
+        mainHandler.post {
+            active?.let { runCatching { it.player?.pause() } }
+        }
+    }
+
+    fun resume() {
+        active?.paused = false
+        mainHandler.post {
+            active?.let { runCatching { it.player?.play() } }
+        }
+    }
+
+    fun isPaused(): Boolean = active?.paused == true
+
+    fun currentPosition(): Int = try { active?.player?.currentPosition?.toInt() ?: 0 } catch (_: Exception) { 0 }
+
+    fun duration(): Int = try {
+        val d = active?.player?.duration ?: 0L
+        if (d > 0) d.toInt() else -1
+    } catch (_: Exception) { -1 }
 
     fun stop() {
         val s = active ?: return

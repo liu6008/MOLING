@@ -323,9 +323,10 @@ object LlmClient {
         body.put("messages", arr)
         body.put("temperature", cfg.temperature)
         applyMaxTokens(body, cfg)
-        body.put("stream", true)
+        val streamMode = Store.streamOutput()
+        body.put("stream", streamMode)
 
-        if (chatEndpoint(cfg).contains("api.deepseek.com")) {
+        if (streamMode && chatEndpoint(cfg).contains("api.deepseek.com")) {
             body.put("stream_options", JSONObject().put("include_usage", true))
         }
         if (tools != null && tools.length() > 0) {
@@ -344,7 +345,7 @@ object LlmClient {
             while (it.hasNext()) { val k = it.next(); reqBuilder.header(k, hdrs.getString(k)) }
         } catch (_: Exception) { }
 
-        com.autopilot.app.core.AppLogger.log("Llm", "流式请求 model=${cfg.model} url=${chatEndpoint(cfg)} 消息数=${messages.size} 工具数=${tools?.length()?:0} 输出上限=${if (cfg.maxTokens > 0) cfg.maxTokens.toString() else "不限"} 思考=$deepThinking 强度=$reasoningEffort")
+        com.autopilot.app.core.AppLogger.log("Llm", "请求 model=${cfg.model} url=${chatEndpoint(cfg)} 模式=${if (streamMode) "流式" else "完整输出"} 消息数=${messages.size} 工具数=${tools?.length()?:0} 输出上限=${if (cfg.maxTokens > 0) cfg.maxTokens.toString() else "不限"} 思考=$deepThinking 强度=$reasoningEffort")
         val call = client(120).newCall(reqBuilder.post(body.toString().toRequestBody(jsonType)).build())
         if (cancelKey != null) keyedCalls[cancelKey] = call
         val resp = try { trackedCall(call) { it } } finally {
@@ -355,6 +356,30 @@ object LlmClient {
             val errText = resp.body?.string().orEmpty()
             com.autopilot.app.core.AppLogger.log("Llm", "HTTP 错误 ${resp.code}: ${sanitizeError(errText.take(500))}")
             throw RuntimeException("HTTP ${resp.code}: ${sanitizeError(errText.take(300))}")
+        }
+
+        // 完整输出模式：服务器整段生成完再返回，一次性交给界面和工具解析，不受流式半截/末尾重复影响。
+        if (!streamMode) {
+            val text = resp.body?.string().orEmpty()
+            val parsed = try {
+                parseToolResponse(text)
+            } catch (e: Exception) {
+                throw RuntimeException("完整输出解析失败: ${e.message}")
+            }
+            val fixedCalls = parsed.toolCalls.map { tc ->
+                val fixed = repairToolArgs(listOf(tc.arguments), tc.arguments)
+                if (fixed != tc.arguments) {
+                    com.autopilot.app.core.AppLogger.log("Llm",
+                        "修复完整输出工具参数：${tc.name} 原长=${tc.arguments.length} 修复后=${fixed.length}")
+                }
+                tc.copy(arguments = fixed)
+            }.filter { it.name.isNotEmpty() }
+            val out = parsed.copy(toolCalls = fixedCalls)
+            if (out.content.isNotEmpty()) mainHandler.post { onDelta(out.content) }
+            if (deepThinking && out.reasoningContent.isNotEmpty()) {
+                mainHandler.post { onReasoningDelta(out.reasoningContent) }
+            }
+            return@withContext out
         }
 
         val fullContent = StringBuilder()

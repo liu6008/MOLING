@@ -15,6 +15,13 @@ object AgentDb {
         return h.writableDatabase
     }
 
+    /** 备份/恢复前关闭数据库，确保 SQLite 内容完整落盘。 */
+    @Synchronized
+    fun close() {
+        try { helper?.close() } catch (_: Exception) {}
+        helper = null
+    }
+
     private class Helper(ctx: Context) : SQLiteOpenHelper(ctx, "agents.db", null, 3) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(

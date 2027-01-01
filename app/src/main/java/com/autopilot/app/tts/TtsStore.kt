@@ -14,6 +14,12 @@ object TtsStore {
         if (c != null && c.configured) c else null
     } catch (_: Exception) { null }
 
+    /** 只有当前技能配置的服务商与请求的服务商一致时才取用，避免临时切换服务商时错拿别家的 Key/地址。 */
+    private fun skillCfgFor(ctx: Context, provider: String): com.autopilot.app.data.SkillConfig? {
+        val c = skillCfg(ctx) ?: return null
+        return if (c.providerOf().ifBlank { "edge" } == provider) c else null
+    }
+
     fun syncToSkill(ctx: Context) {
         try {
             if (com.autopilot.app.data.SkillStore.hasUsableKey(ctx, com.autopilot.app.data.ApiSkills.TTS)) return
@@ -26,7 +32,7 @@ object TtsStore {
             if (key.isBlank() && p != "edge") return
             val cfg = com.autopilot.app.data.SkillStore.ensure(
                 ctx, com.autopilot.app.data.ApiSkills.TTS,
-                when (p) { "deepseek" -> 1; "mimo" -> 2; "openai" -> 3; else -> 0 }
+                when (p) { "deepseek" -> 1; "mimo" -> 2; "openai" -> 3; "xunfei" -> 4; else -> 0 }
             )
             val extra = cfg.extraJson().put("provider", p)
             com.autopilot.app.data.SkillStore.upsert(
@@ -54,7 +60,7 @@ object TtsStore {
     fun setProvider(ctx: Context, v: String) = sp(ctx).edit().putString("provider", v).apply()
 
     fun apiKey(ctx: Context, provider: String = provider(ctx)): String {
-        skillCfg(ctx)?.let { return com.autopilot.app.data.SkillStore.decrypt(it.apiKey) }
+        skillCfgFor(ctx, provider)?.let { return com.autopilot.app.data.SkillStore.decrypt(it.apiKey) }
         val stored = sp(ctx).getString("api_key_$provider", "") ?: ""
         if (stored.isEmpty()) return ""
         if (Crypto.isEncrypted(stored)) return Crypto.decrypt(stored)
@@ -69,7 +75,7 @@ object TtsStore {
     }
 
     fun baseUrl(ctx: Context, provider: String = provider(ctx)): String {
-        skillCfg(ctx)?.let { if (it.baseUrl.isNotBlank()) return it.baseUrl }
+        skillCfgFor(ctx, provider)?.let { if (it.baseUrl.isNotBlank()) return it.baseUrl }
         return sp(ctx).getString("base_$provider", "")
             ?.takeIf { it.isNotEmpty() }
             ?: (sp(ctx).getString("base_${provider}_$provider", "") ?: "")
@@ -78,14 +84,14 @@ object TtsStore {
         sp(ctx).edit().putString("base_$provider", url).apply()
 
     fun model(ctx: Context, provider: String = provider(ctx)): String {
-        skillCfg(ctx)?.let { if (it.model.isNotBlank()) return it.model }
+        skillCfgFor(ctx, provider)?.let { if (it.model.isNotBlank()) return it.model }
         return sp(ctx).getString("model_$provider", "") ?: ""
     }
     fun setModel(ctx: Context, m: String, provider: String = provider(ctx)) =
         sp(ctx).edit().putString("model_$provider", m).apply()
 
     fun voice(ctx: Context, provider: String = provider(ctx)): String {
-        skillCfg(ctx)?.let { if (it.voice.isNotBlank()) return it.voice }
+        skillCfgFor(ctx, provider)?.let { if (it.voice.isNotBlank()) return it.voice }
         return sp(ctx).getString("voice_$provider", "") ?: ""
     }
     fun setVoice(ctx: Context, v: String, provider: String = provider(ctx)) =
@@ -99,6 +105,94 @@ object TtsStore {
     fun format(ctx: Context): String = sp(ctx).getString("format", "wav") ?: "wav"
     fun setFormat(ctx: Context, f: String) = sp(ctx).edit().putString("format", f).apply()
 
+    /** 是否启用流式输出：优先读当前 TTS 技能配置的 extra.stream，其次读旧版独立设置，默认仅 Edge 开启。 */
+    fun stream(ctx: Context, provider: String = provider(ctx)): Boolean {
+        skillCfgFor(ctx, provider)?.let { c ->
+            val e = c.extraJson()
+            if (e.has("stream")) return e.optBoolean("stream", provider == "edge")
+        }
+        return sp(ctx).getBoolean("stream_$provider", provider == "edge")
+    }
+
+    fun setStream(ctx: Context, v: Boolean, provider: String = provider(ctx)) =
+        sp(ctx).edit().putBoolean("stream_$provider", v).apply()
+
+    fun providerLabel(provider: String): String = when (provider) {
+        "edge" -> "微软 Edge（第三方免费通道）"
+        "deepseek" -> "DeepSeek 官方"
+        "mimo" -> "小米 MiMo"
+        "openai" -> "自定义（OpenAI 兼容）"
+        "xunfei" -> "讯飞开放平台"
+        else -> provider
+    }
+
+    /** 设置页“朗读与音色设置”统一保存：同时写旧版 prefs 和当前 TTS 技能配置，保证两处入口一致。 */
+    fun saveUnified(
+        ctx: Context,
+        provider: String,
+        apiKey: String,
+        baseUrl: String,
+        model: String,
+        voice: String,
+        style: String,
+        format: String,
+        stream: Boolean,
+        autoPlay: Boolean,
+        aiDecide: Boolean,
+        enabled: Boolean,
+        keepDays: Int
+    ) {
+        try {
+            // 切换服务商时，先把旧配置里的密钥存回旧服务商自己的槽位，避免换家后原密钥丢失
+            val skill = com.autopilot.app.data.ApiSkills.TTS
+            val oldCfg = com.autopilot.app.data.SkillStore.active(ctx, skill)
+            if (oldCfg != null) {
+                val oldP = oldCfg.providerOf().ifBlank { "edge" }
+                if (oldP != provider) {
+                    val oldPlain = com.autopilot.app.data.SkillStore.decrypt(oldCfg.apiKey)
+                    if (oldPlain.isNotBlank()) setApiKey(ctx, oldPlain, oldP)
+                }
+            }
+        } catch (_: Exception) { }
+        setProvider(ctx, provider)
+        setEnabled(ctx, enabled)
+        setApiKey(ctx, apiKey.trim(), provider)
+        setBaseUrl(ctx, baseUrl.trim(), provider)
+        setModel(ctx, model.trim(), provider)
+        setVoice(ctx, voice, provider)
+        setStyle(ctx, style, provider)
+        setFormat(ctx, format)
+        setStream(ctx, stream, provider)
+        setAutoPlay(ctx, autoPlay)
+        setAiDecide(ctx, aiDecide)
+        setKeepDays(ctx, keepDays)
+        try {
+            val store = com.autopilot.app.data.SkillStore
+            val skill = com.autopilot.app.data.ApiSkills.TTS
+            val existing = store.active(ctx, skill)
+                ?: store.list(ctx, skill).firstOrNull()
+            var cfg = existing ?: store.defaultOf(skill, when (provider) {
+                "deepseek" -> 1; "mimo" -> 2; "openai" -> 3; "xunfei" -> 4; else -> 0
+            })
+            val extra = cfg.extraJson()
+                .put("provider", provider)
+                .put("format", format)
+                .put("stream", stream)
+            val mergedName = cfg.name.ifBlank { providerLabel(provider) }
+            cfg = cfg.copy(
+                name = mergedName,
+                baseUrl = baseUrl.trim(),
+                apiKey = if (apiKey.isBlank()) "" else store.encrypt(apiKey.trim()),
+                model = model.trim(),
+                voice = voice,
+                extra = extra.toString(),
+                enabled = true
+            )
+            store.upsert(ctx, cfg)
+            store.setActive(ctx, skill, cfg.id)
+        } catch (_: Exception) { }
+    }
+
     fun autoPlay(ctx: Context): Boolean = sp(ctx).getBoolean("auto_play", true)
     fun setAutoPlay(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("auto_play", v).apply()
 
@@ -108,6 +202,10 @@ object TtsStore {
     fun voices(provider: String): List<Pair<String, String>> = when (provider) {
 
         "deepseek" -> listOf("stella" to "Stella（女声）", "tide" to "Tide（男声）")
+        "xunfei" -> listOf(
+            "xiaoyan" to "小燕（标准女声）", "aisjiuxu" to "许久（男声）",
+            "aisxping" to "小萍（女声）", "aisjinger" to "小婧（女声）",
+            "aisbabyxu" to "许小宝（童年男声）", "x4_lingxiaoxuan_oral" to "小璇（女声）")
         "openai" -> listOf(
             "alloy" to "Alloy（中性）", "echo" to "Echo（沉稳）", "fable" to "Fable（叙述）",
             "onyx" to "Onyx（低沉）", "nova" to "Nova（明亮）", "shimmer" to "Shimmer（温柔）")

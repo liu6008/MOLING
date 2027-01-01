@@ -9,8 +9,10 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
+import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.Fragment
+import androidx.activity.result.contract.ActivityResultContracts
 import com.autopilot.app.MainActivity
 import com.autopilot.app.R
 import com.autopilot.app.core.DeepSeekApi
@@ -18,10 +20,17 @@ import com.autopilot.app.core.AutomationService
 import com.autopilot.app.core.ShizukuManager
 import com.autopilot.app.core.UpdateManager
 import com.autopilot.app.data.Store
+import com.autopilot.app.data.BackupManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.json.JSONObject
 
+private const val REQ_WORKSPACE_SETTINGS = 4301
+
 class SettingsFragment : Fragment() {
+
+    private val importBackupPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) promptImportBackup(uri)
+    }
 
     override fun onResume() {
         super.onResume()
@@ -135,10 +144,16 @@ class SettingsFragment : Fragment() {
         quick.addView(settingRow(ctx, "聊天与记忆", "记忆压缩 · 压缩模型 · 系统提示词") { openPage(ctx, "chat", "聊天与记忆") })
         quick.addView(divider(ctx))
         quick.addView(settingRow(ctx, "外观与个性化", "主题色 · 深色模式 · 首页图片与头像") { openPage(ctx, "look", "外观与个性化") })
+        quick.addView(divider(ctx))
+        quick.addView(settingRow(ctx, "工作区（工作模式）", workspaceLabel()) { pickWorkspace() })
         body.addView(quick)
 
         body.addView(Ui.sectionTitle(ctx, "扩展与工具"))
         val ext = Ui.card(ctx, padding = 6)
+        ext.addView(settingRow(ctx, "📖 使用说明", "全部功能、工具用法与常用组合，带可点击目录") {
+            startActivity(Intent(ctx, UserManualActivity::class.java))
+        })
+        ext.addView(divider(ctx))
         ext.addView(settingRow(ctx, "功能与扩展", "API 技能管理中心 · AI 日记本") { openPage(ctx, "func", "功能与扩展") })
         ext.addView(divider(ctx))
         ext.addView(settingRow(ctx, "实验室", "工具开关、工具启用管理、调试工具") {
@@ -191,7 +206,14 @@ class SettingsFragment : Fragment() {
         SettingEntry("深色模式", "外观与个性化", "深色 暗色 夜间 浅色 跟随系统", { openPage(ctx, "look", "外观与个性化") }),
         SettingEntry("图片与头像", "外观与个性化", "头像 图片 首页 背景 照片", { openPage(ctx, "look", "外观与个性化") }),
         SettingEntry("隐藏工具输入输出详情", "外观与个性化", "隐藏 工具 输入 输出 详情 简化 正在执行", { openPage(ctx, "look", "外观与个性化") }),
+        SettingEntry("流式输出", "外观与个性化", "流式 输出 完整输出 一次性 边生成边显示", { openPage(ctx, "look", "外观与个性化") }),
+        SettingEntry("工作区", "聊天与记忆", "工作区 工作目录 工作模式 workspace 文件夹 修改范围", { pickWorkspace() }),
+        SettingEntry("使用说明", "帮助与关于", "使用说明 说明书 使用手册 教程 指南 工具大全 目录 怎么用", {
+            startActivity(Intent(ctx, UserManualActivity::class.java))
+        }),
         SettingEntry("悬浮窗", "外观与个性化", "悬浮窗 悬浮 图标 大小 尺寸 透明度 圆角 拖动 自动消失 文字", { openPage(ctx, "look", "外观与个性化") }),
+        SettingEntry("触摸提示点", "外观与个性化", "触摸 点击 提示 小黑点 无障碍 手指 大小", { openPage(ctx, "look", "外观与个性化") }),
+        SettingEntry("触摸提示点大小", "外观与个性化", "触摸 小黑点 大小 芝麻 黄豆", { openPage(ctx, "look", "外观与个性化") }),
 
         SettingEntry("API 技能管理中心", "功能与扩展", "api 技能 密钥 模型 配置 管理", {
             startActivity(Intent(ctx, ApiSkillCenterActivity::class.java))
@@ -205,8 +227,12 @@ class SettingsFragment : Fragment() {
         SettingEntry("文档识别", "功能与扩展 › API 技能", "ocr 识别 文字 pdf 扫描 图片 文档", {
             startActivity(Intent(ctx, ApiSkillListActivity::class.java).putExtra("skill", com.autopilot.app.data.ApiSkills.OCR))
         }),
-        SettingEntry("语音合成", "功能与扩展 › API 技能", "语音 tts 朗读 合成 edge 微软 mimo", {
+        SettingEntry("语音合成", "功能与扩展 › API 技能", "语音 tts 朗读 合成 edge 微软 mimo deepseek 讯飞", {
             startActivity(Intent(ctx, ApiSkillListActivity::class.java).putExtra("skill", com.autopilot.app.data.ApiSkills.TTS))
+        }),
+        SettingEntry("朗读与音色设置", "功能与扩展", "朗读 语音 缓存保留天数 保留 自选发言人 自选音色", {
+            startActivity(Intent(ctx, SimpleFragmentActivity::class.java)
+                .putExtra("fragment", "tts").putExtra("title", "朗读与音色设置"))
         }),
         SettingEntry("AI 日记本", "功能与扩展", "日记 diary 记录", {
             startActivity(Intent(ctx, SimpleFragmentActivity::class.java)
@@ -216,8 +242,8 @@ class SettingsFragment : Fragment() {
             startActivity(Intent(ctx, TestLabActivity::class.java))
         }),
 
-        SettingEntry("导出全部配置", "数据与备份", "导出 备份 json 配置", { openPage(ctx, "data", "数据与备份") }),
-        SettingEntry("导入配置", "数据与备份", "导入 恢复 json", { openPage(ctx, "data", "数据与备份") }),
+        SettingEntry("一键备份全部内容", "数据与备份", "导出 全量备份 加密 压缩包 mlbak 密码 密钥", { openPage(ctx, "data", "数据与备份") }),
+        SettingEntry("导入备份", "数据与备份", "导入 恢复 全量 mlbak 密码 换机", { openPage(ctx, "data", "数据与备份") }),
         SettingEntry("调整记忆", "数据与备份", "记忆 编辑 长期 记忆库", { openPage(ctx, "data", "数据与备份") }),
         SettingEntry("记忆自动备份", "数据与备份", "备份 自动 记忆 恢复", { openPage(ctx, "data", "数据与备份") }),
         SettingEntry("清除运行历史", "数据与备份", "清除 历史 统计 记录", { openPage(ctx, "data", "数据与备份") }),
@@ -257,6 +283,14 @@ class SettingsFragment : Fragment() {
         displayCard.addView(switchRowDesc(ctx, "隐藏工具输入输出详情",
             "开（默认）：聊天里只显示「⏳ 正在执行 xxx 工具」→「✓ 执行完成 xxx 工具」，不显示工具参数和输出内容（内容仍照常发给 AI）。关：完整显示工具输入、输出气泡。",
             hideToolSw))
+        displayCard.addView(divider(ctx))
+        val streamSw = Switch(ctx).apply {
+            isChecked = Store.streamOutput()
+            setOnCheckedChangeListener { _, on -> Store.setStreamOutput(on) }
+        }
+        displayCard.addView(switchRowDesc(ctx, "流式输出",
+            "开（默认）：边生成边显示，文字一点点出现。关：等模型整段生成完，再一次性显示完整回复；等待会久一点，但不会出现流式半截或末尾重复。",
+            streamSw))
         root.addView(displayCard)
 
         root.addView(Ui.sectionTitle(ctx, "悬浮窗"))
@@ -288,11 +322,66 @@ class SettingsFragment : Fragment() {
         floatCard.addView(divider(ctx))
         floatCard.addView(settingRow(ctx, "悬浮窗透明度", "${Store.floatOpacity()}%（100% = 完全不透明）") { pickFloatOpacity() })
         floatCard.addView(divider(ctx))
-        floatCard.addView(settingRow(ctx, "悬浮窗圆角",
+        settingRow(ctx, "悬浮窗圆角",
             if (Store.floatCorner() == 0) "0%（正方形）"
             else if (Store.floatCorner() >= 100) "100%（圆形）"
-            else "${Store.floatCorner()}%") { pickFloatCorner() })
+            else "${Store.floatCorner()}%") { pickFloatCorner() }
         root.addView(floatCard)
+
+        root.addView(Ui.sectionTitle(ctx, "无障碍触摸提示"))
+        val dotCard = Ui.card(ctx, padding = 6)
+        val dotSw = Switch(ctx).apply {
+            isChecked = Store.touchDotEnable()
+            setOnCheckedChangeListener { _, on -> Store.setTouchDotEnable(on) }
+        }
+        dotCard.addView(switchRowDesc(ctx, "显示触摸提示点",
+            "开（默认）：AI 通过无障碍点击、长按或滑动时，先在被点的位置显示一个纯黑小圆点；3 秒没有新动作自动消失。关：不显示。不需要额外开悬浮窗权限。",
+            dotSw))
+        dotCard.addView(divider(ctx))
+        dotCard.addView(settingRow(ctx, "触摸提示点大小", touchDotSizeLabel(Store.touchDotSizeDp())) { pickTouchDotSize() })
+        root.addView(dotCard)
+    }
+
+    private fun touchDotSizeLabel(dp: Int): String {
+        val level = when {
+            dp <= 12 -> "小"
+            dp <= 24 -> "中"
+            else -> "大"
+        }
+        val mm = "%.1f".format(dp * 0.15875)
+        return "$level · $dp（约 $mm 毫米）"
+    }
+
+    private fun pickTouchDotSize() {
+        val ctx = requireContext()
+        val bar = android.widget.SeekBar(ctx).apply {
+            max = 32
+            progress = (Store.touchDotSizeDp() - 8).coerceIn(0, 32)
+        }
+        val label = android.widget.TextView(ctx).apply {
+            text = touchDotSizeLabel(Store.touchDotSizeDp())
+            textSize = 15f
+            setPadding(0, Ui.dp(ctx, 10), 0, 0)
+        }
+        bar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                label.text = touchDotSizeLabel(progress + 8)
+            }
+            override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
+        })
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(ctx, 20), Ui.dp(ctx, 8), Ui.dp(ctx, 20), 0)
+        }
+        box.addView(label); box.addView(bar)
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle("触摸提示点大小")
+            .setMessage("往左小（芝麻大小），往右大（黄豆大小），默认 16（约 2.5 毫米）。")
+            .setView(box)
+            .setPositiveButton("保存") { _, _ -> Store.setTouchDotSizeDp(bar.progress + 8) }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun floatSizeLabel(pct: Int): String {
@@ -525,6 +614,47 @@ class SettingsFragment : Fragment() {
                 .putExtra("title", "提示词模板"))
         })
         root.addView(promptCard)
+
+        root.addView(Ui.sectionTitle(ctx, "工作模式"))
+        val workCard = Ui.card(ctx, padding = 6)
+        workCard.addView(settingRow(ctx, "工作区", workspaceLabel()) { pickWorkspace() })
+        workCard.addView(divider(ctx))
+        workCard.addView(settingRow(ctx, "当前模式", "${Store.interactionMode().label} · ${Store.interactionMode().desc}") {
+            toast("模式在聊天页输入框上方点击模式胶囊切换")
+        })
+        root.addView(workCard)
+    }
+
+    private fun workspaceLabel(): String {
+        val p = Store.workWorkspace()
+        return when {
+            p.isBlank() -> "未设置（首次进入工作模式时必须选择）"
+            !Store.workWorkspaceValid() -> "$p（不存在，请重新选择）"
+            else -> p
+        }
+    }
+
+    private fun pickWorkspace() {
+        startActivityForResult(
+            Intent(requireContext(), WorkspacePickerActivity::class.java)
+                .putExtra("path", Store.workWorkspace()),
+            REQ_WORKSPACE_SETTINGS
+        )
+    }
+
+    @Deprecated("兼容 Activity 结果回调")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_WORKSPACE_SETTINGS && resultCode == android.app.Activity.RESULT_OK) {
+            val path = data?.getStringExtra("path")?.trim().orEmpty()
+            if (path.isNotBlank() && java.io.File(path).isDirectory) {
+                Store.setWorkWorkspace(path)
+                toast("工作区已更新")
+                refreshUI()
+            } else {
+                toast("工作区无效")
+            }
+        }
     }
 
     private fun buildPerm(ctx: Context, root: LinearLayout) {
@@ -604,6 +734,13 @@ class SettingsFragment : Fragment() {
             startActivity(Intent(ctx, ApiSkillCenterActivity::class.java))
         })
         funcCard.addView(divider(ctx))
+        funcCard.addView(settingRow(ctx, "朗读与音色设置",
+            "缓存保留天数 · AI 自选发言人（服务商/密钥/模型/音色/流式去 API 技能管理中心 → 语音合成）") {
+            startActivity(Intent(ctx, SimpleFragmentActivity::class.java)
+                .putExtra("fragment", "tts")
+                .putExtra("title", "朗读与音色设置"))
+        })
+        funcCard.addView(divider(ctx))
         funcCard.addView(settingRow(ctx, "AI自己的日记本", "AI 写给自己看的话，每条带时间") {
             startActivity(Intent(ctx, SimpleFragmentActivity::class.java)
                 .putExtra("fragment", "diary")
@@ -615,9 +752,11 @@ class SettingsFragment : Fragment() {
     private fun buildData(ctx: Context, root: LinearLayout) {
         head(ctx, root, "数据与备份")
         val dataCard = Ui.card(ctx, padding = 6)
-        dataCard.addView(settingRow(ctx, "导出全部配置", "模型/任务/提示词 → JSON") { exportData() })
+        dataCard.addView(settingRow(ctx, "一键备份全部内容", "设置·聊天·记忆·模型 → 密码加密压缩包 .mlbak（密钥可选）") { showFullBackupDialog() })
         dataCard.addView(divider(ctx))
-        dataCard.addView(settingRow(ctx, "导入配置", "从 JSON 恢复") { importData() })
+        dataCard.addView(settingRow(ctx, "导入备份", "选择 .mlbak 备份文件，输入密码一键恢复全部内容") {
+            try { importBackupPicker.launch(arrayOf("*/*")) } catch (_: Exception) { toast("无法打开文件选择器") }
+        })
         dataCard.addView(divider(ctx))
         dataCard.addView(settingRow(ctx, "调整记忆", "查看/修改 AI 的 8 个长期记忆文件") { showMemoryManager() })
         dataCard.addView(divider(ctx))
@@ -656,7 +795,9 @@ class SettingsFragment : Fragment() {
         val helpCard = Ui.card(ctx, padding = 6)
         helpCard.addView(settingRow(ctx, "无线调试 (ADB) 引导", "Android 11+ 如何启动 Shizuku") { showWirelessGuide() })
         helpCard.addView(divider(ctx))
-        helpCard.addView(settingRow(ctx, "使用手册", "功能与示例说明") { showManual() })
+        helpCard.addView(settingRow(ctx, "📖 使用说明", "全部功能、工具说明与常用组合，目录可点击跳转") {
+            startActivity(Intent(ctx, UserManualActivity::class.java))
+        })
         helpCard.addView(divider(ctx))
         helpCard.addView(settingRow(ctx, "隐私政策", "本地数据、权限用途与第三方传输") { showPrivacy() })
         root.addView(helpCard)
@@ -904,6 +1045,210 @@ class SettingsFragment : Fragment() {
             }
             .setNegativeButton("取消", null)
             .show()
+    }
+
+    private fun showFullBackupDialog() {
+        val ctx = requireContext()
+        val dp = { v: Int -> Ui.dp(ctx, v) }
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val keyBox = android.widget.CheckBox(ctx).apply {
+            text = "同时备份 API 密钥（换机后无需重填；请妥善保管备份文件和密码）"
+            textSize = 13f
+            setTextColor(Ui.textColor(ctx))
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        fun passwordField(hintText: String) = android.widget.EditText(ctx).apply {
+            hint = hintText
+            textSize = 14f
+            setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val pass1 = passwordField("设置备份密码（至少 4 位）")
+        val pass2 = passwordField("再次输入备份密码")
+        col.addView(keyBox)
+        col.addView(pass1)
+        col.addView(pass2)
+        val scroll = ScrollView(ctx).apply { isFillViewport = true; addView(col) }
+
+        val dlg = MaterialAlertDialogBuilder(ctx)
+            .setTitle("一键备份全部内容")
+            .setMessage("会备份：所有设置、模型、提示词、聊天记录、长期记忆、日记、待办与目标、插件、技能、智能体、数据库以及应用内文件。\n\n备份文件是密码加密的压缩包，后缀为 .mlbak，保存在 Download/MOLING备份/。\n密码不会保存，忘记后无法找回；不勾选密钥时只恢复其他内容，API 密钥需要重新填写。")
+            .setView(scroll)
+            .setPositiveButton("开始备份", null)
+            .setNegativeButton("取消", null)
+            .show()
+        dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val p1 = pass1.text.toString()
+            val p2 = pass2.text.toString()
+            if (p1.length < 4) { toast("备份密码至少 4 位"); return@setOnClickListener }
+            if (p1 != p2) { toast("两次输入的密码不一致"); return@setOnClickListener }
+            dlg.dismiss()
+            val appCtx = ctx.applicationContext
+            val includeKeys = keyBox.isChecked
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            val pdlg = showBackupProgressDialog(ctx, "正在备份全部内容")
+            Thread {
+                val r = try {
+                    BackupManager.export(appCtx, p1, includeKeys) { label, percent ->
+                        main.post {
+                            val act = activity
+                            if (act != null && !act.isFinishing && !act.isDestroyed) {
+                                pdlg.update(label, percent)
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    BackupManager.Result(false, "备份失败：${t.message ?: t.javaClass.simpleName}")
+                }
+                main.post {
+                    pdlg.dismiss()
+                    val act = activity
+                    if (act != null && !act.isFinishing && !act.isDestroyed) {
+                        if (r.ok) {
+                            MaterialAlertDialogBuilder(act)
+                                .setTitle("备份成功")
+                                .setMessage("${r.message}\n\n保存位置：\n${r.path}\n\n大小：${formatBackupSize(r.bytes)}\n\n请妥善保存这个文件。换手机、重装或数据损坏后，进入「设置 → 数据与备份 → 导入备份」，选择它并输入本次设置的密码，即可一键恢复全部内容。")
+                                .setPositiveButton("知道了", null)
+                                .show()
+                        } else {
+                            MaterialAlertDialogBuilder(act)
+                                .setTitle("备份失败")
+                                .setMessage(r.message + "\n\n请确认存储空间充足后重试。")
+                                .setPositiveButton("知道了", null)
+                                .show()
+                        }
+                    }
+                }
+            }.start()
+        }
+    }
+
+    private class BackupProgressDialog(val dialog: androidx.appcompat.app.AlertDialog, val label: TextView, val bar: android.widget.ProgressBar) {
+        private var lastPercent = -1
+        fun update(text: String?, percent: Int) {
+            if (text != null) label.text = text
+            val p = percent.coerceIn(0, 100)
+            if (p != lastPercent) {
+                lastPercent = p
+                bar.progress = p
+            }
+        }
+        fun dismiss() {
+            try { if (dialog.isShowing) dialog.dismiss() } catch (_: Exception) {}
+        }
+    }
+
+    private fun showBackupProgressDialog(ctx: Context, title: String): BackupProgressDialog {
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(ctx, 22), Ui.dp(ctx, 10), Ui.dp(ctx, 22), Ui.dp(ctx, 4))
+        }
+        val label = TextView(ctx).apply {
+            text = "正在准备…"
+            textSize = 13f
+            setTextColor(Ui.textColor(ctx, true))
+            setPadding(0, 0, 0, Ui.dp(ctx, 10))
+        }
+        val bar = android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            isIndeterminate = false
+        }
+        box.addView(label)
+        box.addView(bar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 8)))
+        val dialog = MaterialAlertDialogBuilder(ctx)
+            .setTitle(title)
+            .setView(box)
+            .setCancelable(false)
+            .create()
+        dialog.show()
+        return BackupProgressDialog(dialog, label, bar)
+    }
+
+    private fun formatBackupSize(bytes: Long): String = when {
+        bytes >= 1024L * 1024L * 1024L -> String.format(java.util.Locale.CHINA, "%.2f GB", bytes / 1024.0 / 1024.0 / 1024.0)
+        bytes >= 1024L * 1024L -> String.format(java.util.Locale.CHINA, "%.2f MB", bytes / 1024.0 / 1024.0)
+        bytes >= 1024L -> String.format(java.util.Locale.CHINA, "%.1f KB", bytes / 1024.0)
+        else -> "$bytes 字节"
+    }
+
+    private fun promptImportBackup(uri: Uri) {
+        val ctx = requireContext()
+        val input = android.widget.EditText(ctx).apply {
+            hint = "输入当时设置的备份密码"
+            textSize = 14f
+            setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setPadding(Ui.dp(ctx, 24), Ui.dp(ctx, 16), Ui.dp(ctx, 24), Ui.dp(ctx, 8))
+        }
+        val wrap = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(ctx, 10), Ui.dp(ctx, 4), Ui.dp(ctx, 10), 0)
+            addView(input)
+        }
+        val dlg = MaterialAlertDialogBuilder(ctx)
+            .setTitle("导入备份并恢复全部内容")
+            .setMessage("将用所选备份覆盖当前全部应用数据（设置、模型、聊天记录、长期记忆、日记、数据库、插件、技能等）。\n\n恢复前会先校验密码：密码错误不会改动现有数据。恢复成功后应用会自动重启。")
+            .setView(wrap)
+            .setPositiveButton("恢复", null)
+            .setNegativeButton("取消", null)
+            .show()
+        dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val pwd = input.text.toString()
+            if (pwd.isEmpty()) { toast("请输入备份密码"); return@setOnClickListener }
+            dlg.dismiss()
+            val appCtx = ctx.applicationContext
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            val pdlg = showBackupProgressDialog(ctx, "正在导入并恢复备份")
+            Thread {
+                val r = try {
+                    BackupManager.restore(appCtx, uri, pwd) { label, percent ->
+                        main.post {
+                            val act = activity
+                            if (act != null && !act.isFinishing && !act.isDestroyed) {
+                                pdlg.update(label, percent)
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    // 任何异常（包括内存/线程级错误）都必须回到主线程关掉进度弹窗并给出原因，绝不能让弹窗一直挂在 48%
+                    BackupManager.Result(false, "恢复失败：${t.message ?: t.javaClass.simpleName}")
+                }
+                main.post {
+                    pdlg.dismiss()
+                    val act = activity
+                    if (act != null && !act.isFinishing && !act.isDestroyed) {
+                        if (r.ok) {
+                            MaterialAlertDialogBuilder(act)
+                                .setTitle("恢复成功")
+                                .setMessage("${r.message}\n\n全部设置、聊天记录、记忆、模型与文件都已恢复。点击下方按钮重启应用后生效。")
+                                .setCancelable(false)
+                                .setPositiveButton("立即重启") { _, _ -> BackupManager.restartApp(act) }
+                                .show()
+                        } else {
+                            val isPwd = r.message.contains("密码")
+                            val msg = if (isPwd) {
+                                "${r.message}\n\n现有数据没有被改动。请确认密码大小写、空格后重新输入。"
+                            } else r.message
+                            val b = MaterialAlertDialogBuilder(act)
+                                .setTitle("恢复失败")
+                                .setMessage(msg)
+                            if (isPwd) {
+                                b.setPositiveButton("重新输入密码") { _, _ -> promptImportBackup(uri) }
+                            } else {
+                                b.setPositiveButton("知道了", null)
+                            }
+                            b.setNegativeButton("取消", null)
+                            b.show()
+                        }
+                    }
+                }
+            }.start()
+        }
     }
 
     private fun exportData() {

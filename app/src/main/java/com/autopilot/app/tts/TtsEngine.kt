@@ -18,7 +18,8 @@ object TtsEngine {
         volume: Int = 0,
         providerOverride: String? = null,
         ignoreEnabled: Boolean = false,
-        forcePlay: Boolean = false
+        forcePlay: Boolean = false,
+        onStage: ((String, Int) -> Unit)? = null
     ): String {
 
         val t = text.trim()
@@ -29,10 +30,13 @@ object TtsEngine {
         if (!ignoreEnabled && !TtsStore.enabled(ctx)) return "语音合成总开关已关闭。"
 
         val provider = providerOverride?.trim()?.lowercase()
-            ?.takeIf { it in setOf("mimo", "openai", "edge", "deepseek") }
+            ?.takeIf { it in setOf("mimo", "openai", "edge", "deepseek", "xunfei") }
             ?: TtsStore.provider(ctx)
-        val key = TtsStore.apiKey(ctx)
-        if (provider != "edge" && key.isBlank()) return "未配置 API Key，请前往 设置 → 语音合成 填写。"
+        val key = TtsStore.apiKey(ctx, provider)
+        if (provider != "edge" && key.isBlank()) {
+            return if (provider == "xunfei") "未配置讯飞密钥，请按 AppId|APIKey|APISecret 填写。"
+            else "未配置 API Key，请前往 设置 → 朗读与音色设置 填写。"
+        }
 
         val storedProvider = TtsStore.provider(ctx)
         val effVoice = when {
@@ -44,7 +48,7 @@ object TtsEngine {
 
         val format = when (provider) {
             "edge" -> "mp3"
-            "deepseek" -> "wav"
+            "deepseek", "xunfei" -> "wav"
             else -> TtsStore.format(ctx)
         }
 
@@ -52,18 +56,30 @@ object TtsEngine {
         val shouldPlay = forcePlay || TtsStore.autoPlay(ctx)
         val cached = cacheFileFor(ctx, opt)
         if (cached.exists() && cached.length() > 0) {
+            if (format == "wav") WavCompat.ensurePlayable(cached)
+            onStage?.invoke("已命中缓存，准备播放…", 100)
             if (shouldPlay) TtsPlayer.play(ctx, cached)
             return resultText(cached, provider, effVoice, format, shouldPlay)
         }
 
-        // 微软 Edge：自动播放时优先走“边收边播”，首块音频到达就开始朗读
-        if (provider == "edge" && shouldPlay) {
-            try { TtsPlayer.stop() } catch (_: Exception) {}
-            if (TtsStreamPlayback.start(ctx, opt, cached)) {
-                return "已合成并自动播放（流式）: ${cached.absolutePath}" + detail(provider, effVoice, format)
+        // 开启“流式输出”且服务商支持时，边合成边播放
+        if (shouldPlay && TtsStore.stream(ctx, provider)) {
+            if (provider == "edge") {
+                try { TtsPlayer.stop() } catch (_: Exception) {}
+                onStage?.invoke("正在连接微软流式语音…", -1)
+                if (TtsStreamPlayback.start(ctx, opt, cached)) {
+                    return "已合成并自动播放（流式）: ${cached.absolutePath}" + detail(provider, effVoice, format)
+                }
+            } else if (provider == "deepseek") {
+                try { TtsPlayer.stop() } catch (_: Exception) {}
+                onStage?.invoke("正在连接 DeepSeek 流式语音…", -1)
+                if (DeepSeekStreamPlayback.start(ctx, opt, cached)) {
+                    return "已合成并自动播放（流式）: ${cached.absolutePath}" + detail(provider, effVoice, format)
+                }
             }
         }
 
+        onStage?.invoke("正在合成语音…", -1)
         val file = try {
             synthesize(ctx, opt)
         } catch (e: TtsException) {
@@ -73,6 +89,7 @@ object TtsEngine {
             AppLogger.log("Tts", "合成异常: ${e.message}")
             return "合成失败：${e.message}"
         }
+        onStage?.invoke("合成完成，正在播放…", 100)
         if (shouldPlay) TtsPlayer.play(ctx, file)
         return resultText(file, provider, effVoice, format, shouldPlay)
     }
@@ -104,8 +121,9 @@ object TtsEngine {
 
     private fun cacheFileFor(ctx: Context, opt: TtsOptions): File {
         val cacheDir = File(TtsFileManager.dir(ctx), "cache").apply { mkdirs() }
-        val h = (opt.provider + "|" + opt.text + "|" + opt.voice + "|" + opt.style + "|" +
-                opt.format + "|" + opt.pitch + "|" + opt.rate + "|" + opt.volume)
+        val h = (opt.provider + "|" + opt.baseUrl + "|" + opt.model + "|" + opt.text + "|" +
+                opt.voice + "|" + opt.style + "|" + opt.format + "|" +
+                opt.pitch + "|" + opt.rate + "|" + opt.volume)
             .hashCode().let { if (it < 0) -it else it }
         return File(cacheDir, "c_$h.${opt.format}")
     }
@@ -116,6 +134,7 @@ object TtsEngine {
             "deepseek" -> "DeepSeek 官方"
             "mimo" -> "小米 MiMo"
             "openai" -> "OpenAI 兼容"
+            "xunfei" -> "讯飞开放平台"
             else -> provider
         }
         val voiceShow = voice.ifBlank { "默认音色" }
@@ -132,6 +151,9 @@ object TtsEngine {
         val adapter = TtsAdapterFactory.create(opt.provider)
         val tmp = TtsFileManager.newFile(ctx, opt.format)
         val r = adapter.synth(ctx, opt, tmp)
+        if (r.mime.contains("wav") || opt.format == "wav") {
+            WavCompat.ensurePlayable(r.audioFile)
+        }
 
         try { r.audioFile.copyTo(cacheFile, overwrite = true) } catch (_: Exception) {}
         TtsFileManager.clean(ctx)

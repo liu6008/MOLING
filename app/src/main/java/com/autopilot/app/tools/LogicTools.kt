@@ -99,8 +99,7 @@ object LogicTools {
                 if (!AutomationService.isRunning()) return ToolResult.fail("无障碍服务未开启")
                 val t0 = System.currentTimeMillis()
                 while (System.currentTimeMillis() - t0 < timeout * 1000) {
-                    val screen = AutomationService.getScreenText()
-                    if (screen.contains(text, true)) return ToolResult.ok("已出现文本: $text")
+                    if (AutomationService.screenContains(text)) return ToolResult.ok("已出现文本: $text")
                     delay(800)
                 }
                 return ToolResult.fail("等待超时，未出现文本: $text")

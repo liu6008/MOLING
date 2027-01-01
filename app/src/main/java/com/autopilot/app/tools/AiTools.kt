@@ -66,17 +66,20 @@ object AiTools {
             override val id = "sys.read_screen"
             override val name = "读取屏幕内容"
             override val category = "系统操作"
-            override val desc = "读取当前屏幕上的所有文字内容（无障碍），AI 无需截图即可知道界面有什么"
+            override val desc = "实时读取当前屏幕的全部有意义内容和可操作元素（无障碍，无需截图）：包含文字、输入框当前内容/提示、按钮/开关状态、可点击/可输入/可滚动标记和屏幕坐标；重复出现的相同消息按条保留；每次调用都重新扫描，不返回旧画面。内容过多时分页，不压缩丢弃。"
             override val params = listOf(
-                ToolParam("max_len", "最大字符数", ParamType.NUMBER, "默认 3000")
+                ToolParam("max_len", "每页最大字符数", ParamType.NUMBER, "默认 20000；填 0 表示不分页"),
+                ToolParam("page", "页码", ParamType.NUMBER, "默认第 1 页；按返回末尾提示翻页")
             )
             override suspend fun run(ctx: ToolContext, p: JSONObject): ToolResult {
                 if (!AutomationService.isRunning()) {
                     return ToolResult.fail("读取屏幕需要开启无障碍服务")
                 }
-                val maxLen = ctx.substitute(p.optStr("max_len")).trim().toIntOrNull() ?: 3000
-                val text = AutomationService.getScreenText(maxLen.coerceIn(200, 20000))
-                if (text.isBlank()) return ToolResult.fail("当前屏幕没有可读取的文字（可能为纯图形界面）")
+                val maxLenRaw = ctx.substitute(p.optStr("max_len")).trim().toIntOrNull() ?: 20000
+                val maxLen = if (maxLenRaw <= 0) 0 else maxLenRaw.coerceIn(2000, 50000)
+                val page = (ctx.substitute(p.optStr("page")).trim().toIntOrNull() ?: 1).coerceAtLeast(1)
+                val text = AutomationService.readScreen(maxLen, page)
+                if (text.isBlank()) return ToolResult.fail("当前屏幕没有可读取的内容（可能为纯图形界面，或无障碍服务未连接）")
                 return ToolResult.ok(text)
             }
         })

@@ -28,12 +28,12 @@ class ChatOnlyActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Ui.bgColor(this@ChatOnlyActivity))
         }
-        root.addView(Ui.text(this, "仅聊天（陪伴模式）", 20, bold = true).apply {
+        root.addView(Ui.text(this, "对话模式设置", 20, bold = true).apply {
             setPadding(Ui.dp(this@ChatOnlyActivity, 20), Ui.dp(this@ChatOnlyActivity, 20),
                 Ui.dp(this@ChatOnlyActivity, 20), Ui.dp(this@ChatOnlyActivity, 2))
         })
         root.addView(Ui.text(this,
-            "开启后 AI 变成纯陪伴型：只用下方的提示词聊天，不主动干活；默认只开放记忆工具，可进阶开放部分工具。关闭后恢复原来的完整模式。",
+            "这里只调整「对话模式」的提示词与额外可见工具。对话/工作/完全三种模式的切换在聊天页输入框上方的模式胶囊里，不再在这里开关。",
             12, Ui.textColor(this, true)).apply {
             setPadding(Ui.dp(this@ChatOnlyActivity, 20), 0,
                 Ui.dp(this@ChatOnlyActivity, 20), Ui.dp(this@ChatOnlyActivity, 8))
@@ -42,12 +42,12 @@ class ChatOnlyActivity : AppCompatActivity() {
         val scroll = ScrollView(this)
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        box.addView(Ui.sectionTitle(this, "模式"))
-        val modeCard = Ui.card(this, padding = 6)
-        val chatSw = Switch(this).apply { isChecked = Store.isChatOnly() }
-        chatSw.setOnCheckedChangeListener { _, b -> Store.setChatOnly(b) }
-        modeCard.addView(switchRowWithDesc("开启仅聊天",
-            "开：主对话走“自定义提示词 + 允许的工具（记忆豁免）”，不注入主提示词与全量工具；关：与现在完全一致。", chatSw))
+        box.addView(Ui.sectionTitle(this, "当前模式"))
+        val modeCard = Ui.card(this, padding = 14)
+        modeCard.addView(Ui.text(this, Store.interactionMode().label, 15, bold = true))
+        modeCard.addView(Ui.text(this, Store.interactionMode().desc, 12, Ui.textColor(this, true)).apply {
+            setPadding(0, Ui.dp(this@ChatOnlyActivity, 4), 0, 0)
+        })
         box.addView(modeCard)
 
         box.addView(Ui.sectionTitle(this, "让 AI 看的提示词"))
@@ -87,7 +87,7 @@ class ChatOnlyActivity : AppCompatActivity() {
             renderToolArea()
         }
         advCard.addView(switchRowWithDesc("给 AI 看部分工具",
-            "默认关闭：AI 只能聊天 + 使用记忆工具。打开后才出现下面的工具列表，可逐个勾选开放给 AI；记忆工具始终开放。", advSw))
+            "默认关闭：对话模式只开放聊天、记忆与可视化卡片；打开后才出现下面的工具列表，可逐个勾选额外开放给 AI（记忆工具始终开放）。", advSw))
         box.addView(advCard)
 
         toolBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -104,7 +104,7 @@ class ChatOnlyActivity : AppCompatActivity() {
         if (!Store.isChatOnlyAdv()) return
         toolBox.addView(Ui.sectionTitle(this, "AI 可见工具（可单独调整）"))
         toolBox.addView(Ui.text(this,
-            "记忆工具始终开放（不可取消）。勾选其他工具后，AI 在仅聊天模式下也能使用它们。默认全部不勾选。",
+            "记忆工具始终开放（不可取消）。勾选其他工具后，AI 在对话模式下也能使用它们。默认全部不勾选；联网搜索工具由聊天页「联网搜索」胶囊单独控制。",
             12, Ui.textColor(this, true)).apply {
             setPadding(Ui.dp(this@ChatOnlyActivity, 20), 0,
                 Ui.dp(this@ChatOnlyActivity, 20), Ui.dp(this@ChatOnlyActivity, 6))

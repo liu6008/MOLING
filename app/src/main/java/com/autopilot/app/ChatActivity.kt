@@ -96,8 +96,7 @@ class ChatActivity : AppCompatActivity() {
     private var firstResume = true
     private var scheduleBadge: TextView? = null
 
-    private var chatModeSw: android.widget.Switch? = null
-    private var chatModeSub: TextView? = null
+    private var modePill: TextView? = null
 
     private var floatSw: android.widget.Switch? = null
     private var floatSub: TextView? = null
@@ -134,6 +133,16 @@ class ChatActivity : AppCompatActivity() {
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val chatDir: File get() = File(filesDir, "chat")
 
+    private data class ActiveSpeech(
+        val id: Long,
+        val text: String,
+        val panel: com.autopilot.app.ui.SpeechControlPanel,
+        val speaker: com.autopilot.app.ui.SpeakerIconView
+    )
+    private var activeSpeech: ActiveSpeech? = null
+    private var speechTicker: Runnable? = null
+    private var speechSeqNo = 0L
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -149,6 +158,9 @@ class ChatActivity : AppCompatActivity() {
             return
         }
         chatDir.mkdirs()
+        com.autopilot.app.tts.TtsPlayer.listener = { state ->
+            mainHandler.post { handleTtsState(state) }
+        }
 
         getSharedPreferences("autopilot_store", MODE_PRIVATE).apply {
             deepThinkingEnabled = getBoolean("chat_deep", false)
@@ -199,7 +211,7 @@ class ChatActivity : AppCompatActivity() {
 
         drawer.addDrawerListener(object : DrawerLayout.DrawerListener {
             override fun onDrawerSlide(drawerView: View, slideOffset: Float) {}
-            override fun onDrawerOpened(drawerView: View) { syncChatModeSwitch(); syncFloatSwitch() }
+            override fun onDrawerOpened(drawerView: View) { syncFloatSwitch() }
             override fun onDrawerClosed(drawerView: View) {}
             override fun onDrawerStateChanged(newState: Int) {}
         })
@@ -301,7 +313,7 @@ class ChatActivity : AppCompatActivity() {
 
         compressStatusText?.setTextColor(if (isDark) 0xFFB4B7C0.toInt() else 0xFF6B7280.toInt())
         refreshScheduleBadge()
-        syncChatModeSwitch()
+        refreshModePill()
         syncFloatSwitch()
 
         com.autopilot.app.ui.FloatingService.start(this)
@@ -331,6 +343,9 @@ class ChatActivity : AppCompatActivity() {
         stopThinkingAnim()
         attachPanelAnim?.cancel()
         attachPanelAnim = null
+        stopSpeechUi(true)
+        stopSpeechTicker()
+        com.autopilot.app.tts.TtsPlayer.listener = null
         mainHandler.removeCallbacksAndMessages(null)
 
     }
@@ -447,37 +462,6 @@ class ChatActivity : AppCompatActivity() {
 
         fun close() = drawer.closeDrawer(Gravity.START)
 
-        val modeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(10), dp(16), dp(10))
-        }
-        val modeCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        modeCol.addView(TextView(this).apply {
-            text = "聊天模式"; textSize = 15f; setTextColor(0xFF1A1C25.toInt())
-        })
-        val modeSub = TextView(this).apply {
-            textSize = 11f; setTextColor(0xFF8A8F9C.toInt()); setPadding(0, dp(2), 0, 0)
-        }
-        modeCol.addView(modeSub)
-        modeRow.addView(modeCol)
-        val modeSw = android.widget.Switch(this).apply {
-            isChecked = Store.isChatOnly()
-            setOnCheckedChangeListener { _, b ->
-                Store.setChatOnly(b)
-                chatModeSub?.text = if (b) "当前：聊天模式（仅聊天·陪伴）" else "当前：工作模式（完整工具）"
-            }
-        }
-        modeSub.text = if (Store.isChatOnly()) "当前：聊天模式（仅聊天·陪伴）" else "当前：工作模式（完整工具）"
-        modeRow.addView(modeSw)
-        chatModeSw = modeSw
-        chatModeSub = modeSub
-        panel.addView(modeRow)
-        panel.addView(navDivider())
-
         val floatRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -591,11 +575,62 @@ class ChatActivity : AppCompatActivity() {
         return row
     }
 
-    private fun syncChatModeSwitch() {
-        val sw = chatModeSw ?: return
-        val on = Store.isChatOnly()
-        if (sw.isChecked != on) sw.isChecked = on
-        chatModeSub?.text = if (on) "当前：聊天模式（仅聊天·陪伴）" else "当前：工作模式（完整工具）"
+    private fun buildModePill(): TextView {
+        val tv = TextView(this).apply {
+            textSize = 12f
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30))
+            setOnClickListener { showModePicker(this) }
+        }
+        modePill = tv
+        refreshModePill()
+        return tv
+    }
+
+    private fun refreshModePill() {
+        val tv = modePill ?: return
+        val mode = Store.interactionMode()
+        val icon = when (mode) {
+            com.autopilot.app.data.InteractionMode.CHAT -> "💬"
+            com.autopilot.app.data.InteractionMode.WORK -> "🗂"
+            com.autopilot.app.data.InteractionMode.FULL -> "⚡"
+        }
+        tv.text = "$icon ${mode.shortLabel} ▾"
+        val (fg, bg) = when (mode) {
+            com.autopilot.app.data.InteractionMode.CHAT -> 0xFF3D5AFE.toInt() to 0xFFEEF2FF.toInt()
+            com.autopilot.app.data.InteractionMode.WORK -> 0xFF1B7A4B.toInt() to 0xFFE7F7EE.toInt()
+            com.autopilot.app.data.InteractionMode.FULL -> 0xFFB45309.toInt() to 0xFFFFF1DC.toInt()
+        }
+        tv.setTextColor(fg)
+        tv.background = rounded(bg, dp(16))
+        tv.typeface = Typeface.DEFAULT_BOLD
+    }
+
+    private fun showModePicker(anchor: View) {
+        val cur = Store.interactionMode()
+        val items = com.autopilot.app.data.InteractionMode.entries.map { m ->
+            PopupItem((if (m == cur) "✓ " else "　") + m.label) { requestMode(m) }
+        }
+        showAnchoredPopup(anchor, items, title = "选择模式", alignEnd = false)
+    }
+
+    private fun requestMode(target: com.autopilot.app.data.InteractionMode) {
+        if (target == Store.interactionMode()) return
+        if (target == com.autopilot.app.data.InteractionMode.WORK && !Store.workWorkspaceValid()) {
+            toast("工作模式需要先选择一个工作文件夹")
+            pickWorkspaceForMode.launch(Intent(this, com.autopilot.app.ui.WorkspacePickerActivity::class.java)
+                .putExtra("path", Store.workWorkspace()))
+            return
+        }
+        applyMode(target)
+    }
+
+    private fun applyMode(target: com.autopilot.app.data.InteractionMode) {
+        Store.setInteractionMode(target)
+        refreshModePill()
+        toast("已切换到${target.label}")
     }
 
     private fun updateFloatSubText() {
@@ -818,13 +853,23 @@ class ChatActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(2), 0, dp(2), dp(8))
         }
+        pillRow.addView(buildModePill())
+        pillRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(8), 1) })
         pillRow.addView(buildDeepThinkingBar())
         pillRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(8), 1) })
         pillRow.addView(makeSwitch("🌐 联网搜索", webSearchEnabled) {
             webSearchEnabled = it
             getSharedPreferences("autopilot_store", MODE_PRIVATE).edit().putBoolean("chat_web", it).apply()
         })
-        content.addView(pillRow)
+        val pillScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        pillScroll.addView(pillRow, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        content.addView(pillScroll)
 
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1418,6 +1463,20 @@ class ChatActivity : AppCompatActivity() {
         if (granted) launchCameraCapture() else toast("未授予相机权限，无法拍摄")
     }
 
+    private val pickWorkspaceForMode = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == android.app.Activity.RESULT_OK) {
+            val path = res.data?.getStringExtra("path")?.trim().orEmpty()
+            if (path.isNotBlank() && File(path).isDirectory) {
+                Store.setWorkWorkspace(path)
+                applyMode(com.autopilot.app.data.InteractionMode.WORK)
+            } else {
+                toast("工作区无效，未切换模式")
+            }
+        } else {
+            toast("未选择工作区，保持当前模式")
+        }
+    }
+
     private fun loadOrNewConversation() {
 
         conversation = ChatStore.newConversation(this)
@@ -1870,7 +1929,6 @@ class ChatActivity : AppCompatActivity() {
             if (msgIndex >= 0) bindMessageActions(this, msgIndex, role, actionText)
         }
         if (isUser && time > 0) {
-
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.END
@@ -1884,11 +1942,222 @@ class ChatActivity : AppCompatActivity() {
             })
             col.addView(bubble)
             row.addView(col)
+        } else if (!isUser && msgIndex >= 0 && actionText.isNotBlank()) {
+            // 用 weight=1 占满头像右侧剩余宽度，气泡自身 wrap_content；
+            // 否则历史消息会先被下方图标行的宽度（原来 80dp）限制住，出现“每行只能放三四个字”的窄气泡。
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            col.addView(bubble, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            col.addView(buildAssistantActionArea(actionText, isDark))
+            row.addView(col)
         } else {
             row.addView(bubble)
         }
         msgContainer.addView(row)
         scrollToBottom()
+    }
+
+    /** AI 回复气泡下面的极简操作区：复制 + 喇叭 + 朗读进度/暂停面板。 */
+    private fun buildAssistantActionArea(text: String, isDark: Boolean = isNightMode()): LinearLayout {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        val iconColor = if (isDark) 0xFFECEFF4.toInt() else 0xFF1A1C25.toInt()
+        val panel = com.autopilot.app.ui.SpeechControlPanel(this)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(3), dp(2), 0, 0)
+        }
+        val copy = com.autopilot.app.ui.CopyIconView(this).apply {
+            this.iconColor = iconColor
+            setOnClickListener { copyMessageToClipboard("AI 回复", text) }
+        }
+        val speaker = com.autopilot.app.ui.SpeakerIconView(this).apply {
+            this.iconColor = iconColor
+            setOnClickListener { toggleSpeech(text, panel, this) }
+        }
+        panel.pauseButton.setOnClickListener {
+            if (activeSpeech?.panel === panel) {
+                if (com.autopilot.app.tts.TtsPlayer.isPaused()) com.autopilot.app.tts.TtsPlayer.resume()
+                else com.autopilot.app.tts.TtsPlayer.pause()
+            }
+        }
+        row.addView(copy, LinearLayout.LayoutParams(dp(24), dp(24)))
+        row.addView(speaker, LinearLayout.LayoutParams(dp(24), dp(24)))
+        wrap.addView(row)
+        wrap.addView(panel, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        return wrap
+    }
+
+    private fun isNightMode(): Boolean =
+        (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+    /** 流式气泡完成后，把动作区补挂到它的正下方，保持与历史消息气泡一致的结构。 */
+    private fun attachAssistantActions(bubble: TextView, msgIndex: Int, text: String) {
+        val row = bubble.parent as? LinearLayout ?: run {
+            bindMessageActions(bubble, msgIndex, "assistant", text)
+            return
+        }
+        val idx = row.indexOfChild(bubble)
+        if (idx < 0) {
+            bindMessageActions(bubble, msgIndex, "assistant", text)
+            return
+        }
+        row.removeView(bubble)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        bubble.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        col.addView(bubble)
+        col.addView(buildAssistantActionArea(text))
+        row.addView(col, idx)
+        bindMessageActions(bubble, msgIndex, "assistant", text)
+    }
+
+    private fun handleSpeechStage(s: ActiveSpeech, label: String, percent: Int) {
+        if (activeSpeech !== s) return
+        if (!com.autopilot.app.tts.TtsPlayer.isActivelySpeaking()) {
+            s.panel.showLoading(label, percent)
+        }
+    }
+
+    private fun handleTtsState(state: String) {
+        val s = activeSpeech ?: return
+        when (state) {
+            "preparing" -> s.panel.showLoading("正在加载音频…", -1)
+            "started" -> {
+                startSpeechTicker()
+                if (!TtsPlayerPaused()) s.panel.showPlaying(0, 0, false, isStreamingTts())
+            }
+            "paused", "resumed" -> {
+                startSpeechTicker()
+                s.panel.showPlaying(
+                    com.autopilot.app.tts.TtsPlayer.currentPosition(),
+                    com.autopilot.app.tts.TtsPlayer.duration(),
+                    com.autopilot.app.tts.TtsPlayer.isPaused(),
+                    isStreamingTts() && com.autopilot.app.tts.TtsPlayer.duration() <= 0
+                )
+            }
+            "finished" -> {
+                toast("朗读完成")
+                stopSpeechUi(false)
+            }
+            "error" -> {
+                toast("朗读播放失败，已尝试修复音频；请检查音频格式或更换服务商")
+                stopSpeechUi(false)
+            }
+            "stopped" -> stopSpeechUi(false)
+        }
+    }
+
+    private fun TtsPlayerPaused(): Boolean = com.autopilot.app.tts.TtsPlayer.isPaused()
+
+    private fun isStreamingTts(): Boolean =
+        com.autopilot.app.tts.TtsStreamPlayback.isActive() ||
+                com.autopilot.app.tts.DeepSeekStreamPlayback.isActive()
+
+    private fun startSpeechTicker() {
+        stopSpeechTicker()
+        val r = object : Runnable {
+            override fun run() {
+                val s = activeSpeech
+                if (s == null) { speechTicker = null; return }
+                if (com.autopilot.app.tts.TtsPlayer.isActivelySpeaking()) {
+                    val streaming = isStreamingTts()
+                    s.panel.showPlaying(
+                        com.autopilot.app.tts.TtsPlayer.currentPosition(),
+                        com.autopilot.app.tts.TtsPlayer.duration(),
+                        com.autopilot.app.tts.TtsPlayer.isPaused(),
+                        streaming && com.autopilot.app.tts.TtsPlayer.duration() <= 0
+                    )
+                }
+                mainHandler.postDelayed(this, 250)
+            }
+        }
+        speechTicker = r
+        mainHandler.post(r)
+    }
+
+    private fun stopSpeechTicker() {
+        speechTicker?.let { mainHandler.removeCallbacks(it) }
+        speechTicker = null
+    }
+
+    private fun stopSpeechUi(stopPlayer: Boolean) {
+        val s = activeSpeech
+        activeSpeech = null
+        stopSpeechTicker()
+        s?.speaker?.active = false
+        s?.panel?.hidePanel()
+        if (stopPlayer) {
+            try { com.autopilot.app.tts.TtsPlayer.stop() } catch (_: Exception) {}
+        }
+    }
+
+    private fun toggleSpeech(
+        text: String,
+        panel: com.autopilot.app.ui.SpeechControlPanel,
+        speaker: com.autopilot.app.ui.SpeakerIconView
+    ) {
+        val cur = activeSpeech
+        if (cur != null && cur.panel === panel) {
+            stopSpeechUi(true)
+            return
+        }
+        stopSpeechUi(true)
+        val s = ActiveSpeech(++speechSeqNo, text, panel, speaker)
+        activeSpeech = s
+        speaker.active = true
+        panel.showLoading("正在准备朗读…", -1)
+        val ctx = applicationContext
+        val stored = try { com.autopilot.app.tts.TtsStore.provider(ctx) } catch (_: Exception) { "edge" }
+        val key = try { com.autopilot.app.tts.TtsStore.apiKey(ctx, stored) } catch (_: Exception) { "" }
+        val useProvider = if (stored.isBlank() || stored == "edge" || key.isNotBlank()) stored.ifBlank { "edge" } else "edge"
+        val edgeVoice = try { com.autopilot.app.tts.TtsStore.voice(ctx, "edge") } catch (_: Exception) { "" }
+        val voice = if (useProvider == "edge") edgeVoice.ifBlank { "zh-CN-XiaoxiaoNeural" } else null
+        val style = if (useProvider == stored) {
+            try { com.autopilot.app.tts.TtsStore.style(ctx, useProvider).ifBlank { null } } catch (_: Exception) { null }
+        } else null
+        lifecycleScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                try {
+                    com.autopilot.app.tts.TtsEngine.speak(
+                        ctx, text, voice, style,
+                        providerOverride = useProvider,
+                        ignoreEnabled = true,
+                        forcePlay = true,
+                        onStage = { label, percent ->
+                            mainHandler.post { handleSpeechStage(s, label, percent) }
+                        }
+                    )
+                } catch (e: Exception) {
+                    "朗读失败：${e.message}"
+                }
+            }
+            if (activeSpeech === s) {
+                if (r.startsWith("已合成")) {
+                    // 播放状态由 TtsPlayer / 流式播放器回调驱动
+                } else {
+                    toast(r)
+                    stopSpeechUi(false)
+                }
+            } else if (!r.startsWith("已合成")) {
+                // 已经被新的朗读/停止替代时，仍提示真正合成失败
+                toast(r)
+            }
+        }
     }
 
     private data class PopupItem(val label: String, val onClick: () -> Unit)
@@ -2019,7 +2288,7 @@ class ChatActivity : AppCompatActivity() {
     private fun copyMessageToClipboard(label: String, text: String) {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
-        toast("已复制")
+        toast("已复制到剪贴板")
     }
 
     private fun enableTextSelection(view: View?) {
@@ -2636,11 +2905,15 @@ class ChatActivity : AppCompatActivity() {
                         // 刚流式输出的消息也要支持长按菜单（复制/选文本/重新生成/朗读）
                         if (finalBubble != null && finalMsgIndex >= 0 && finalText.isNotBlank()) {
                             if (containsMarkdownTable(finalText)) {
-                                (finalBubble.parent as? ViewGroup)?.removeView(finalBubble)
+                                val parent = finalBubble.parent as? ViewGroup
+                                parent?.removeView(finalBubble)
+                                if (parent is LinearLayout && parent.childCount <= 1) {
+                                    msgContainer.removeView(parent)
+                                }
                                 val msgTime = conv.messages.getOrNull(finalMsgIndex)?.time ?: 0L
                                 renderAssistantRich(finalText, msgTime, finalMsgIndex, finalText)
                             } else {
-                                bindMessageActions(finalBubble, finalMsgIndex, "assistant", finalText)
+                                attachAssistantActions(finalBubble, finalMsgIndex, finalText)
                             }
                         }
                     }

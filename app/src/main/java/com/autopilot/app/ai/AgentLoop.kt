@@ -485,14 +485,16 @@ object AgentLoop {
 
         val showBootstrapLesson = historyWin.isEmpty() && !com.autopilot.app.data.Store.isPluginLazy()
 
-        val chatOnlyOn = com.autopilot.app.data.Store.isChatOnly()
+        val mode = com.autopilot.app.data.Store.interactionMode()
+        val allowedIds = com.autopilot.app.ai.ToolPolicy.allowedIds(mode)
+        val chatOnlyOn = mode == com.autopilot.app.data.InteractionMode.CHAT
 
         val searchMode = !chatOnlyOn && com.autopilot.app.data.Store.isLazyTools()
 
         var sysPrompt = if (chatOnlyOn) {
             com.autopilot.app.ai.ChatOnlySupport.prompt(historySummary)
-        } else PromptManager.systemPrompt(ctx, historySummary, bootstrapLesson = showBootstrapLesson)
-        if (webSearch) {
+        } else PromptManager.systemPrompt(ctx, historySummary, bootstrapLesson = showBootstrapLesson, mode = mode, allowed = allowedIds)
+        if (webSearch && "web.search" in allowedIds) {
             sysPrompt += "\n\n【联网模式已开启】你可以使用 web__search 工具搜索网页获取最新信息，也可以用 net__get 获取指定网页内容。需要实时信息（天气、新闻、价格等）时主动搜索。"
         }
         if (deepThinking) {
@@ -501,12 +503,12 @@ object AgentLoop {
                 "思考强度为极低/低时尽量简洁，为高/极高时进行更全面、更深入的分析。"
         }
 
-        if (com.autopilot.app.data.Store.jsEngineAuto()) {
+        if (com.autopilot.app.data.Store.jsEngineAuto() && "sys.js_engine" in allowedIds) {
             val cur = if (com.autopilot.app.data.Store.jsEngineChoice() == "quickjs") "QuickJS（现代）" else "Rhino（标准）"
             sysPrompt += "\n\n【引擎自选已开启】当前 JS 执行引擎为 $cur。你可以调用 sys.js_engine 工具自行切换（rhino/quickjs），下次执行 JS 脚本自动生效。"
         }
 
-        if (com.autopilot.app.data.Store.compressAiDecide()) {
+        if (com.autopilot.app.data.Store.compressAiDecide() && "sys.compress_history" in allowedIds) {
             sysPrompt += "\n\n【记忆压缩已授权】当对话历史很长时，你可以调用 sys.compress_history 压缩旧对话记忆以节省字符/上下文；压缩后旧对话原文会被摘要替换（摘要放在更早对话位置），之后你还可以用 sys.list_available_tools 查看当前可用工具。"
         }
 
@@ -522,7 +524,7 @@ object AgentLoop {
                 com.autopilot.app.ai.ChatOnlySupport.allowedTools()
                     .map { PromptManager.encodeToolId(it.id) }
             } else if (com.autopilot.app.data.Store.isToolRefresh()) {
-                PromptManager.agentTools().map { PromptManager.encodeToolId(it.id) }
+                PromptManager.agentTools(allowedIds).map { PromptManager.encodeToolId(it.id) }
             } else null
             if (toolNames != null && toolNames.isNotEmpty()) {
                 sysPrompt += "\n\n【当前可用工具】" + toolNames.joinToString("、")
@@ -531,7 +533,9 @@ object AgentLoop {
         messages.add(LlmClient.Msg("system", sysPrompt))
 
         val sessionId = com.autopilot.app.data.ChatStore.activeId(ctx.applicationContext)
-        val pinnedTools = ArrayList<Pair<String, Int>>(com.autopilot.app.data.Store.pinnedTools(sessionId))
+        val pinnedTools = ArrayList<Pair<String, Int>>(
+            com.autopilot.app.data.Store.pinnedTools(sessionId).filter { it.first in allowedIds }
+        )
         if (pinnedTools.isNotEmpty() && !chatOnlyOn) {
             sysPrompt += "\n\n【优先工具（你自己固定的，按优先级）】" +
                 pinnedTools.sortedWith(compareBy({ it.second }, { it.first }))
@@ -555,11 +559,12 @@ object AgentLoop {
             loadedTools.addAll(com.autopilot.app.data.Store.loadedTools(sessionId))
         }
 
+        loadedTools.retainAll(allowedIds)
         pinnedTools.forEach { loadedTools.add(it.first) }
         var tools: JSONArray = when {
             chatOnlyOn -> com.autopilot.app.ai.ChatOnlySupport.toolsJson()
-            searchMode -> PromptManager.searchToolsJson(null, loadedTools, pinnedTools)
-            else -> PromptManager.toolsJson()
+            searchMode -> PromptManager.searchToolsJson(allowedIds, loadedTools, pinnedTools)
+            else -> PromptManager.toolsJson(allowedIds)
         }
         val vars = mutableMapOf<String, String>()
         val toolCtx = ToolContext(
@@ -696,7 +701,7 @@ object AgentLoop {
                             val query = args.optString("query").trim()
                             val category = args.optString("category").trim().ifBlank { null }
                             val limit = args.optInt("limit", ToolSearch.DEFAULT_LIMIT)
-                            val pool = PromptManager.agentTools()
+                            val pool = PromptManager.agentTools(allowedIds)
                             val hits = ToolSearch.search(
                                 query = query,
                                 category = category,
@@ -719,7 +724,7 @@ object AgentLoop {
                                 }
                                 com.autopilot.app.data.Store.rememberLoadedTools(sessionId, loadedTools)
 
-                                tools = PromptManager.searchToolsJson(null, loadedTools, pinnedTools)
+                                tools = PromptManager.searchToolsJson(allowedIds, loadedTools, pinnedTools)
                                 val sb = StringBuilder()
                                 sb.append("【Tool Search：\"$query\"】命中 ${hits.size} 个，完整参数定义已加入下一轮：\n")
                                 hits.forEach { sb.append(ToolSearch.brief(it.tool)).append("\n") }
@@ -748,14 +753,18 @@ object AgentLoop {
                                 val sb = StringBuilder()
                                 var okCount = 0
 
-                                val pool = PromptManager.agentTools()
+                                val pool = PromptManager.agentTools(allowedIds)
                                 val bonus = LinkedHashSet<String>()
                                 for (raw in names.distinct()) {
+                                    val rid = PromptManager.decodeToolId(raw)
+                                    if (rid !in allowedIds || pool.none { it.id == rid }) {
+                                        sb.append("工具 \"$raw\" 在当前「${mode.label}」不可用。\n")
+                                        continue
+                                    }
                                     val manual = PromptManager.toolManual(raw)
                                     if (manual == null) {
                                         sb.append("未找到工具 \"$raw\"。\n")
                                     } else {
-                                        val rid = PromptManager.decodeToolId(raw)
                                         loadedTools.add(rid)
                                         okCount++
                                         if (searchMode) {
@@ -776,7 +785,7 @@ object AgentLoop {
                                 if (okCount > 0) {
                                     com.autopilot.app.data.Store.rememberLoadedTools(sessionId, loadedTools)
                                 }
-                                if (searchMode) tools = PromptManager.searchToolsJson(null, loadedTools, pinnedTools)
+                                if (searchMode) tools = PromptManager.searchToolsJson(allowedIds, loadedTools, pinnedTools)
                                 if (okCount == 0) {
                                     ToolResult.ok(sb.toString().ifBlank { "没有找到指定工具，请先 tool__search。" })
                                 } else {
@@ -822,7 +831,7 @@ object AgentLoop {
                             val action = args.optString("action").trim().lowercase().ifBlank { "list" }
                             val rawName = args.optString("name").trim()
                             val wantId = if (rawName.isBlank()) "" else PromptManager.decodeToolId(rawName)
-                            val pool = PromptManager.agentTools()
+                            val pool = PromptManager.agentTools(allowedIds)
                             val exists = wantId.isNotEmpty() && pool.any { it.id == wantId }
                             val sb = StringBuilder()
                             when (action) {
@@ -838,7 +847,7 @@ object AgentLoop {
                                         loadedTools.add(wantId)
                                         com.autopilot.app.data.Store.rememberLoadedTools(sessionId, loadedTools)
                                         com.autopilot.app.data.Store.setPinnedTools(sessionId, pinnedTools)
-                                        tools = PromptManager.searchToolsJson(null, loadedTools, pinnedTools)
+                                        tools = PromptManager.searchToolsJson(allowedIds, loadedTools, pinnedTools)
                                         sb.append("已固定 ${PromptManager.encodeToolId(wantId)}（优先级 $pr）。它现在排在工具列表最前并始终注入。")
                                     }
                                 }
@@ -851,7 +860,7 @@ object AgentLoop {
                                             if (wantId !in PromptManager.CORE_TOOL_IDS) loadedTools.remove(wantId)
                                             com.autopilot.app.data.Store.setPinnedTools(sessionId, pinnedTools)
                                             com.autopilot.app.data.Store.rememberLoadedTools(sessionId, loadedTools)
-                                            tools = PromptManager.searchToolsJson(null, loadedTools, pinnedTools)
+                                            tools = PromptManager.searchToolsJson(allowedIds, loadedTools, pinnedTools)
                                             sb.append("已取消固定 ${PromptManager.encodeToolId(wantId)}。")
                                         } else {
                                             sb.append("${PromptManager.encodeToolId(wantId)} 当前不在优先工具列表里。")
@@ -918,10 +927,10 @@ object AgentLoop {
                             ToolResult.ok(sb.toString().trim())
                         }
 
-                        searchMode && ToolRegistry.get(realToolId) != null && realToolId !in loadedTools ->
+                        searchMode && ToolRegistry.get(realToolId) != null && realToolId in allowedIds && realToolId !in loadedTools ->
                             ToolResult.ok("工具 ${tc.name} 尚未加载到本轮上下文。请先 tool__search 检索能力（或 tool__load 精确加载），命中后系统会注入参数定义，再调用。")
 
-                        else -> executeTool(tc.name, tc.arguments, toolCtx, chatOnlyOn)
+                        else -> executeTool(tc.name, tc.arguments, toolCtx, mode, allowedIds)
                     }
                     val resultText = if (result.success) {
                         result.output.ifBlank { "执行成功（无输出）" }
@@ -1035,24 +1044,28 @@ object AgentLoop {
         toolId: String,
         argsJson: String,
         ctx: ToolContext,
-        chatOnlyOn: Boolean
+        mode: com.autopilot.app.data.InteractionMode,
+        allowedIds: Set<String>
     ): ToolResult {
         val realId = PromptManager.decodeToolId(toolId)
+        if (realId !in allowedIds) {
+            com.autopilot.app.core.AppLogger.log("Agent", "模式 ${mode.label} 下工具 $realId 未开放，拒绝执行")
+            return ToolResult.fail(com.autopilot.app.ai.ToolPolicy.denyMessage(mode, realId))
+        }
+        // 用户可能在任务执行中途切换了模式：每次真正执行前按当前模式再查一次。
+        val liveMode = com.autopilot.app.data.Store.interactionMode()
+        if (liveMode != mode && realId !in com.autopilot.app.ai.ToolPolicy.allowedIds(liveMode)) {
+            com.autopilot.app.core.AppLogger.log("Agent", "模式已切到 ${liveMode.label}，工具 $realId 现在不可用，拒绝执行")
+            return ToolResult.fail(com.autopilot.app.ai.ToolPolicy.denyMessage(liveMode, realId))
+        }
         val tool = ToolRegistry.get(realId)
             ?: run {
                 val r = ToolResult.fail("未知工具: $toolId (解码后: $realId)")
                 return r
             }
 
-        if (chatOnlyOn) {
-            if (realId !in com.autopilot.app.ai.ChatOnlySupport.allowedIds()) {
-                com.autopilot.app.core.AppLogger.log("Agent", "仅聊天模式下工具 $realId 未开放，拒绝执行")
-                return ToolResult.fail("工具 $realId 未被用户授权使用（仅聊天模式只开放了聊天与记忆能力）。用户让你用，请你找用户说去——向用户确认是否需要开放此工具。")
-            }
-        }
-
         val disabled = com.autopilot.app.data.Store.isToolDisabled(realId)
-        val chatOnlyMemExempt = chatOnlyOn &&
+        val chatOnlyMemExempt = mode == com.autopilot.app.data.InteractionMode.CHAT &&
             realId in com.autopilot.app.ai.ChatOnlySupport.memoryToolIds
         if (disabled && !chatOnlyMemExempt) {
             com.autopilot.app.core.AppLogger.log("Agent", "工具 $realId 已被用户禁用，拒绝执行")
@@ -1067,18 +1080,24 @@ object AgentLoop {
                     "请缩短单次参数、减少嵌套/条目，或拆成多次工具调用分别生成。（解析错误: ${e.message}）"
             )
         }
+        val prepared = com.autopilot.app.ai.ToolPolicy.prepareArgs(liveMode, realId, params, ctx)
+        if (!prepared.allowed) {
+            com.autopilot.app.core.AppLogger.log("Agent", "工作区守卫拒绝 $realId：${prepared.error}")
+            return ToolResult.fail(prepared.error)
+        }
+        val runParams = prepared.params
         val result = try {
 
             if (realId == "logic.wait" || realId == "logic.wait_text" ||
                 realId == "sys.write_plugin" || realId == "sys.reload_plugins") {
-                tool.run(ctx, params)
+                tool.run(ctx, runParams)
             } else {
 
-                val timeoutSec = params.optLong("timeout", DEFAULT_TOOL_TIMEOUT_SEC)
+                val timeoutSec = runParams.optLong("timeout", DEFAULT_TOOL_TIMEOUT_SEC)
                     .coerceIn(10L, MAX_TOOL_TIMEOUT_SEC)
                 kotlinx.coroutines.withTimeoutOrNull(timeoutSec * 1000L) {
-                    tool.run(ctx, params)
-                } ?: ToolResult.fail("工具执行超时（超过 ${timeoutSec} 秒）已中止，建议用 shell 重定向到文件后分页读取")
+                    tool.run(ctx, runParams)
+                } ?: ToolResult.fail("工具执行超时（超过 ${timeoutSec} 秒）已中止，建议缩小输出范围或分页读取")
             }
         } catch (e: Exception) {
             ToolResult.fail("工具执行异常: ${e.message}")

@@ -9,17 +9,11 @@ import org.json.JSONObject
 
 object ChatOnlySupport {
 
-    val memoryToolIds = setOf("memory.save", "memory.read", "memory.delete", "memory.temp")
+    val memoryToolIds = setOf("memory.save", "memory.read", "memory.delete", "memory.temp", "memory.search_chats")
 
     val alwaysToolIds = setOf("sys.list_available_tools", "sys.compress_history")
 
-    fun allowedIds(): Set<String> {
-        val s = LinkedHashSet<String>()
-        if (Store.isChatOnlyAdv()) s.addAll(Store.chatOnlyTools())
-        s.addAll(memoryToolIds)
-        s.addAll(alwaysToolIds)
-        return s
-    }
+    fun allowedIds(): Set<String> = ToolPolicy.allowedIds(com.autopilot.app.data.InteractionMode.CHAT)
 
     fun allowedTools(): List<Tool> = allowedIds().mapNotNull { ToolRegistry.get(it) }
 
@@ -34,6 +28,9 @@ object ChatOnlySupport {
             }
             sb.append("\n\n【你可用的工具】\n").append(lines.joinToString("\n"))
             sb.append("\n（只在用户明确要求时才使用工具，否则保持纯粹聊天。）")
+            if (Store.webSearchOn()) {
+                sb.append("\n当前已开启联网搜索：可以调用 web__search 搜索网页、net__get/web__fetch 读取网页内容。")
+            }
         }
         if (historySummary.isNotBlank()) sb.append("\n\n").append(historySummary)
         return sb.toString()

@@ -46,7 +46,7 @@ object ApiSkills {
         Def(SEARCH, "联网搜索", "按关键词搜网页，返回标题、摘要、权威度与发布时间", "/v1/tools/search", "5 元 / 千次", "可留空"),
         Def(FETCH, "网页抓取", "把指定网页抓成 Markdown 正文，长文自动截断", "/v1/tools/fetch", "5 元 / 千次", "可留空"),
         Def(OCR, "文档识别", "PDF / Word / PPT / 图片逐页识字，输出每页文本", "/v1/tools/ocr", "1.5 元 / 千页", "可留空"),
-        Def(TTS, "语音合成", "把文字合成语音，支持边生成边播放", "/v1/tools/tts", "3 元 / 万字符", "语音合成模型")
+        Def(TTS, "语音合成", "把文字合成语音，支持微软 Edge / DeepSeek / 讯飞 / 小米 MiMo / OpenAI 兼容，可开启流式输出", "/v1/tools/tts", "3 元 / 万字符", "语音合成模型（可留空）")
     )
 
     fun def(id: String): Def = ALL.firstOrNull { it.id == id } ?: ALL[0]
@@ -136,7 +136,8 @@ object SkillStore {
         Vendor("edge", "微软 Edge（第三方免费通道）", "", "", "zh-CN-XiaoxiaoNeural"),
         Vendor("deepseek", "DeepSeek 官方", "https://api.deepseek.com", "", "stella"),
         Vendor("mimo", "小米 MiMo", "", "", "mimo_default"),
-        Vendor("openai", "自定义（OpenAI 兼容）", "")
+        Vendor("openai", "自定义（OpenAI 兼容）", ""),
+        Vendor("xunfei", "讯飞开放平台（密钥格式 AppId|APIKey|APISecret）", "", "", "xiaoyan")
     ) else listOf(
         Vendor("deepseek", "DeepSeek 官方", "https://api.deepseek.com"),
         Vendor("custom", "自定义（中转 / 自建）", "")

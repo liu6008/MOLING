@@ -26,6 +26,8 @@ object Store {
     private const val K_THINK_EFFORT = "chat_think_effort"
     private const val K_PLUGIN_LAZY = "plugin_center_lazy"
     private const val K_CHAT_ONLY = "testlab_chat_only"
+    private const val K_INTERACTION_MODE = "interaction_mode"
+    private const val K_WORK_WORKSPACE = "work_mode_workspace"
     private const val K_CHAT_ONLY_PROMPT = "testlab_chat_only_prompt"
     private const val K_CHAT_ONLY_ADV = "testlab_chat_only_adv"
     private const val K_CHAT_ONLY_TOOLS = "testlab_chat_only_tools"
@@ -51,6 +53,9 @@ object Store {
     private const val K_AVATAR_DEFAULT = "personalize_avatar_default"
 
     private const val K_HIDE_TOOL_DETAIL = "personalize_hide_tool_detail"
+    private const val K_STREAM_OUTPUT = "chat_stream_output"
+    private const val K_TOUCH_DOT_ENABLE = "touch_dot_enable"
+    private const val K_TOUCH_DOT_SIZE = "touch_dot_size_dp"
     private const val K_FLOAT_ENABLE = "personalize_float_enable"
     private const val K_FLOAT_OPACITY = "personalize_float_opacity"
     private const val K_FLOAT_CORNER = "personalize_float_corner"
@@ -325,6 +330,16 @@ object Store {
     fun hideToolDetail(): Boolean = sp.getBoolean(K_HIDE_TOOL_DETAIL, true)
     fun setHideToolDetail(on: Boolean) = sp.edit().putBoolean(K_HIDE_TOOL_DETAIL, on).apply()
 
+    /** 流式输出：开=边生成边显示（默认）；关=整段生成完一次性显示。 */
+    fun streamOutput(): Boolean = sp.getBoolean(K_STREAM_OUTPUT, true)
+    fun setStreamOutput(on: Boolean) = sp.edit().putBoolean(K_STREAM_OUTPUT, on).apply()
+
+    /** 无障碍触摸提示小黑点：默认开启，默认 16dp，可调 8~40dp。 */
+    fun touchDotEnable(): Boolean = sp.getBoolean(K_TOUCH_DOT_ENABLE, true)
+    fun setTouchDotEnable(on: Boolean) = sp.edit().putBoolean(K_TOUCH_DOT_ENABLE, on).apply()
+    fun touchDotSizeDp(): Int = sp.getInt(K_TOUCH_DOT_SIZE, 16).coerceIn(8, 40)
+    fun setTouchDotSizeDp(v: Int) = sp.edit().putInt(K_TOUCH_DOT_SIZE, v.coerceIn(8, 40)).apply()
+
     fun floatEnable(): Boolean = sp.getBoolean(K_FLOAT_ENABLE, false)
     fun setFloatEnable(on: Boolean) = sp.edit().putBoolean(K_FLOAT_ENABLE, on).apply()
 
@@ -371,8 +386,26 @@ object Store {
     fun isPluginLazy(): Boolean = sp.getBoolean(K_PLUGIN_LAZY, false)
     fun setPluginLazy(enabled: Boolean) = sp.edit().putBoolean(K_PLUGIN_LAZY, enabled).apply()
 
-    fun isChatOnly(): Boolean = sp.getBoolean(K_CHAT_ONLY, false)
-    fun setChatOnly(on: Boolean) = sp.edit().putBoolean(K_CHAT_ONLY, on).apply()
+    fun interactionMode(): InteractionMode =
+        InteractionMode.fromKey(sp.getString(K_INTERACTION_MODE, InteractionMode.CHAT.key))
+
+    fun setInteractionMode(mode: InteractionMode) =
+        sp.edit().putString(K_INTERACTION_MODE, mode.key).apply()
+
+    fun workWorkspace(): String = sp.getString(K_WORK_WORKSPACE, "")?.trim().orEmpty()
+    fun setWorkWorkspace(path: String) = sp.edit().putString(K_WORK_WORKSPACE, path.trim()).apply()
+    fun workWorkspaceValid(): Boolean {
+        val p = workWorkspace()
+        if (p.isBlank()) return false
+        return try { java.io.File(p).isDirectory } catch (_: Exception) { false }
+    }
+
+    /** 兼容旧入口：映射到三模式，默认是对话模式。 */
+    fun isChatOnly(): Boolean = interactionMode() == InteractionMode.CHAT
+    fun setChatOnly(on: Boolean) = setInteractionMode(if (on) InteractionMode.CHAT else InteractionMode.FULL)
+
+    /** 对话模式的联网搜索开关（与聊天页“联网搜索”胶囊同一个存储键）。 */
+    fun webSearchOn(): Boolean = sp.getBoolean("chat_web", false)
 
     fun chatOnlyPrompt(): String = sp.getString(K_CHAT_ONLY_PROMPT, null)?.takeIf { it.isNotBlank() }
         ?: DEFAULT_CHAT_ONLY_PROMPT
