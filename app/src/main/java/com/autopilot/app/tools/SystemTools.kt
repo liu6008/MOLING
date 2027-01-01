@@ -8,6 +8,7 @@ import android.view.KeyEvent
 import com.autopilot.app.ai.LlmClient
 import com.autopilot.app.core.AutomationService
 import com.autopilot.app.core.ShizukuManager
+import com.autopilot.app.core.ShellGuard
 import com.autopilot.app.data.ToolResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -218,7 +219,7 @@ object SystemTools {
             override val id = "sys.shell_app"
             override val name = "应用级终端"
             override val category = "系统操作"
-            override val desc = "以普通应用身份（无需 Shizuku/root）执行 shell 命令，工作目录为应用私有 files 目录。适合访问应用自己的目录、执行不要求高权限的命令；高权限系统命令仍用 sys.shell。超时 timeout（秒）默认 300，范围 10~3600，超时会强制结束进程。"
+            override val desc = "以普通应用身份（无需 Shizuku/root）执行 shell 命令，工作目录为应用私有 files 目录。适合访问应用自己的目录、执行不要求高权限的命令；高权限系统命令仍用 sys.shell。危险命令默认拦截并写入本地审计日志。超时 timeout（秒）默认 300，范围 10~3600，超时会强制结束进程。"
             override val params = listOf(
                 ToolParam("cmd", "命令", ParamType.TEXTAREA, "如 ls -l; cat files/config.json", true),
                 ToolParam("timeout", "超时(秒，可选)", ParamType.NUMBER, "默认 300 秒，范围 10~3600")
@@ -226,6 +227,7 @@ object SystemTools {
             override suspend fun run(ctx: ToolContext, p: JSONObject): ToolResult = withContext(Dispatchers.IO) {
                 val cmd = ctx.substitute(p.optStr("cmd")).trim()
                 if (cmd.isBlank()) return@withContext ToolResult.fail("命令为空")
+                ShellGuard.check(ctx.app, "sys.shell_app", cmd)?.let { return@withContext ToolResult.fail(it) }
                 val timeout = ctx.substitute(p.optStr("timeout")).trim().toLongOrNull()
                     ?.coerceIn(10L, 3600L) ?: 300L
                 try {

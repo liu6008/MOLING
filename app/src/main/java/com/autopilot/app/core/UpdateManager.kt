@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -23,11 +24,17 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 object UpdateManager {
 
     const val UPDATE_URL = "https://moapp390.surge.sh/update.json"
+    const val UPDATE_URL_GITHUB = "https://raw.githubusercontent.com/liu6008/MOLING/main/update.json"
+    private val UPDATE_URLS = listOf(UPDATE_URL_GITHUB, UPDATE_URL)
+
+    /** 发布 APK 的固定签名证书 SHA-256；即使更新清单和 APK 同时被替换，签名不对也拒绝安装。 */
+    private const val RELEASE_CERT_SHA256 = "029dfa9c0ae4eee698618ea86fe64a00bd9ad0cefd7600a590844ec50ec71ca6"
 
     private const val PREFS = "moling_update"
     private const val KEY_PENDING_APK = "pending_apk"
@@ -120,8 +127,18 @@ object UpdateManager {
     }
 
     fun checkForUpdate(callback: (UpdateInfo?, String?) -> Unit) {
+        fetchManifest(0, null, callback)
+    }
+
+    private fun fetchManifest(index: Int, lastError: String?, callback: (UpdateInfo?, String?) -> Unit) {
+        if (index >= UPDATE_URLS.size) {
+            main.post { callback(null, lastError ?: "网络连接失败") }
+            return
+        }
+        val base = UPDATE_URLS[index]
+        val sep = if (base.contains('?')) "&" else "?"
         val req = Request.Builder()
-            .url(UPDATE_URL + "?t=" + System.currentTimeMillis())
+            .url(base + sep + "t=" + System.currentTimeMillis())
             .header("Cache-Control", "no-cache")
             .header("User-Agent", "MOLING/${BuildConfig.VERSION_NAME}")
             .get()
@@ -129,13 +146,13 @@ object UpdateManager {
 
         client.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                main.post { callback(null, e.message ?: "网络连接失败") }
+                fetchManifest(index + 1, e.message ?: "网络连接失败", callback)
             }
 
             override fun onResponse(call: Call, response: Response) {
                 response.use { r ->
                     if (!r.isSuccessful) {
-                        main.post { callback(null, "服务器返回 HTTP ${r.code}") }
+                        fetchManifest(index + 1, "服务器返回 HTTP ${r.code}", callback)
                         return
                     }
                     try {
@@ -144,8 +161,17 @@ object UpdateManager {
                         val code = o.optInt("versionCode", 0)
                         val name = o.optString("versionName", "").trim()
                         val apkUrl = o.optString("apkUrl", "").trim()
+                        val sha = o.optString("sha256", "").trim().lowercase()
                         if (code <= 0 || name.isEmpty() || apkUrl.isEmpty()) {
-                            main.post { callback(null, "更新信息格式不正确") }
+                            fetchManifest(index + 1, "更新信息格式不正确", callback)
+                            return
+                        }
+                        if (!isTrustedApkUrl(apkUrl)) {
+                            fetchManifest(index + 1, "更新地址不是受信任的 HTTPS 来源", callback)
+                            return
+                        }
+                        if (!sha.matches(Regex("[0-9a-f]{64}"))) {
+                            fetchManifest(index + 1, "更新信息缺少有效的 SHA-256 校验值", callback)
                             return
                         }
                         val info = UpdateInfo(
@@ -154,18 +180,31 @@ object UpdateManager {
                             apkUrl = apkUrl,
                             notes = o.optString("notes", "").trim(),
                             size = o.optLong("size", 0L),
-                            sha256 = o.optString("sha256", "").trim().lowercase()
+                            sha256 = sha
                         )
                         main.post {
                             if (info.versionCode > BuildConfig.VERSION_CODE) callback(info, null)
                             else callback(null, null)
                         }
                     } catch (e: Exception) {
-                        main.post { callback(null, "解析更新信息失败：${e.message}") }
+                        fetchManifest(index + 1, "解析更新信息失败：${e.message}", callback)
                     }
                 }
             }
         })
+    }
+
+    private fun isTrustedApkUrl(url: String): Boolean {
+        return try {
+            val u = Uri.parse(url)
+            if (!"https".equals(u.scheme, ignoreCase = true)) return false
+            val host = u.host?.lowercase(Locale.US) ?: return false
+            host == "github.com" || host == "objects.githubusercontent.com" ||
+                host == "release-assets.githubusercontent.com" ||
+                host == "raw.githubusercontent.com" || host == "moapp390.surge.sh"
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun startDownload(ctx: Context, info: UpdateInfo, listener: DownloadListener): DownloadTask {
@@ -175,12 +214,13 @@ object UpdateManager {
         val target = File(dir, "MOLING_v${safeName}.apk")
         val part = File(dir, target.name + ".part")
         if (part.exists()) part.delete()
-        val task = DownloadTask(info, target, part, listener)
+        val task = DownloadTask(ctx.applicationContext, info, target, part, listener)
         task.start()
         return task
     }
 
     class DownloadTask internal constructor(
+        private val appContext: Context,
         private val info: UpdateInfo,
         private val target: File,
         private val part: File,
@@ -276,6 +316,11 @@ object UpdateManager {
                                     return
                                 }
                             }
+                            if (!verifyApkSignature(appContext, target)) {
+                                target.delete()
+                                main.post { listener.onError("安装包签名校验失败：不是 MOLING 正版签名，已删除") }
+                                return
+                            }
                             val finalTotal = maxOf(total, downloaded)
                             main.post { listener.onProgress(downloaded, finalTotal) }
                             main.post { listener.onSuccess(target) }
@@ -342,6 +387,32 @@ object UpdateManager {
             activity.startActivity(i)
         } catch (e: Exception) {
             Toast.makeText(activity, "无法调起系统安装器：${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun verifyApkSignature(ctx: Context, apk: File): Boolean {
+        return try {
+            val pm = ctx.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            val pi = pm.getPackageArchiveInfo(apk.absolutePath, flags) ?: return false
+            if (pi.packageName != ctx.packageName) return false
+            val certs: List<ByteArray> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val signers = pi.signingInfo?.apkContentsSigners
+                if (signers != null && signers.isNotEmpty()) signers.map { it.toByteArray() }
+                else (pi.signatures ?: emptyArray()).map { it.toByteArray() }
+            } else {
+                (pi.signatures ?: emptyArray()).map { it.toByteArray() }
+            }
+            if (certs.isEmpty()) return false
+            val md = MessageDigest.getInstance("SHA-256")
+            val actual = md.digest(certs[0]).joinToString("") { "%02x".format(it) }
+            actual.equals(RELEASE_CERT_SHA256, ignoreCase = true)
+        } catch (_: Exception) {
+            false
         }
     }
 

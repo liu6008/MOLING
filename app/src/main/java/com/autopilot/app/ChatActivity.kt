@@ -216,8 +216,6 @@ class ChatActivity : AppCompatActivity() {
             override fun onDrawerStateChanged(newState: Int) {}
         })
 
-        requestRuntimePermissions()
-
         val openId = intent.getStringExtra("session_id")
         Log.d("Nav", "[CHAT_START] sessionId=${openId ?: "new"}")
         if (!openId.isNullOrBlank()) {
@@ -271,24 +269,6 @@ class ChatActivity : AppCompatActivity() {
             }, 500)
         }
 
-    }
-
-    private fun requestRuntimePermissions() {
-        val perms = mutableListOf(
-            android.Manifest.permission.READ_EXTERNAL_STORAGE,
-            android.Manifest.permission.CAMERA,
-            android.Manifest.permission.RECORD_AUDIO,
-            android.Manifest.permission.ACCESS_FINE_LOCATION,
-            android.Manifest.permission.ACCESS_COARSE_LOCATION
-        )
-        if (android.os.Build.VERSION.SDK_INT <= 29) {
-            perms.add(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 33) perms.add(android.Manifest.permission.POST_NOTIFICATIONS)
-        val need = perms.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
-        if (need.isNotEmpty()) {
-            requestPermissions(need.toTypedArray(), 20002)
-        }
     }
 
     @Deprecated("Deprecated in Java")

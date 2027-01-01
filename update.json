@@ -1,0 +1,9 @@
+{
+  "versionCode": 193,
+  "versionName": "4.10",
+  "apkUrl": "https://moapp390.surge.sh/moling-v4.10.apk",
+  "size": 12386847,
+  "sha256": "501b8dde226770c5efc13dba51623a97b9f9f854024581c76e73273b46938db1",
+  "publishedAt": "2027-01-01",
+  "notes": "v4.10 更新内容：\n• 更新检查改为 GitHub 主源、失败回退官网；下载后校验 SHA-256 与 APK 签名\n• 新增 Shell 危险命令保护（默认开启）和本地审计日志；设置 → 权限与自动化 → Shell 安全可查看\n• 取消启动时自动弹权限，设置 → 权限与自动化新增常用运行时权限按需入口\n• 新增架构文档，使用说明补充典型任务示例\n• versionCode 193 / versionName 4.10，包名与签名不变，可直接覆盖安装"
+}

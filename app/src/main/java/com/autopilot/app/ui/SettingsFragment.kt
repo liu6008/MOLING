@@ -1,9 +1,12 @@
 package com.autopilot.app.ui
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.view.View
 import android.widget.LinearLayout
@@ -18,6 +21,7 @@ import com.autopilot.app.R
 import com.autopilot.app.core.DeepSeekApi
 import com.autopilot.app.core.AutomationService
 import com.autopilot.app.core.ShizukuManager
+import com.autopilot.app.core.ShellGuard
 import com.autopilot.app.core.UpdateManager
 import com.autopilot.app.data.Store
 import com.autopilot.app.data.BackupManager
@@ -30,6 +34,14 @@ class SettingsFragment : Fragment() {
 
     private val importBackupPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) promptImportBackup(uri)
+    }
+
+    private val commonPermLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (!isAdded) return@registerForActivityResult
+        val granted = result.values.count { it }
+        toast(if (result.isNotEmpty() && granted == result.size) "常用权限已全部授予"
+              else "已授予 $granted/${result.size} 项；未弹出的权限可到系统应用权限里手动开启")
+        refreshUI()
     }
 
     override fun onResume() {
@@ -698,8 +710,37 @@ class SettingsFragment : Fragment() {
             com.autopilot.app.util.AllFilesAccess.request(requireActivity())
         })
         permCard.addView(divider(ctx))
+        permCard.addView(divider(ctx))
+        permCard.addView(settingRow(ctx, "常用运行时权限", commonPermissionSummary(ctx)) {
+            requestCommonRuntimePermissions()
+        })
+        permCard.addView(divider(ctx))
         permCard.addView(settingRow(ctx, "MIUI 自启动引导", "MIUI 需允许自启动才能稳定后台") { openMiuiAutostart() })
         root.addView(permCard)
+
+        root.addView(Ui.sectionTitle(ctx, "Shell 安全"))
+        val shellCard = Ui.card(ctx, padding = 6)
+        val guardSw = Switch(ctx).apply {
+            isChecked = ShellGuard.isEnabled(ctx)
+            setOnCheckedChangeListener { _, on ->
+                ShellGuard.setEnabled(ctx, on)
+                toast(if (on) "Shell 危险命令保护已开启" else "Shell 危险命令保护已关闭，仍会记录审计日志")
+            }
+        }
+        shellCard.addView(switchRowDesc(ctx, "Shell 危险命令保护",
+            "开（默认）：sys.shell / sys.shell_app 遇到 rm -rf、pm uninstall、settings put、dd、reboot 等危险命令会直接拦截并写入本地审计日志；关：放行命令，但仍记录。", guardSw))
+        shellCard.addView(divider(ctx))
+        shellCard.addView(settingRow(ctx, "查看 Shell 审计日志", "最近 80 条 sys.shell / sys.shell_app 执行与拦截记录") {
+            val lines = ShellGuard.recent(ctx, 80)
+            val text = if (lines.isEmpty()) "暂无记录" else lines.joinToString("\n").takeLast(12000)
+            MaterialAlertDialogBuilder(ctx)
+                .setTitle("Shell 审计日志")
+                .setMessage(text)
+                .setPositiveButton("关闭", null)
+                .setNeutralButton("清空") { _, _ -> ShellGuard.clear(ctx); toast("Shell 审计日志已清空") }
+                .show()
+        })
+        root.addView(shellCard)
 
         root.addView(Ui.sectionTitle(ctx, "自动化"))
         val autoCard = Ui.card(ctx, padding = 6)
@@ -723,6 +764,37 @@ class SettingsFragment : Fragment() {
                 .show()
         })
         root.addView(autoCard)
+    }
+
+    private fun commonRuntimePermissions(): Array<String> {
+        val list = mutableListOf(
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        if (Build.VERSION.SDK_INT <= 29) list.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        if (Build.VERSION.SDK_INT >= 33) list.add(Manifest.permission.POST_NOTIFICATIONS)
+        else list.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        return list.toTypedArray()
+    }
+
+    private fun commonPermissionSummary(ctx: Context): String {
+        val perms = commonRuntimePermissions()
+        val granted = perms.count { ctx.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        return "已授予 $granted/${perms.size} 项 · 启动时不再自动申请；相机、麦克风、定位、存储、通知用到时由你点这里授予"
+    }
+
+    private fun requestCommonRuntimePermissions() {
+        val ctx = context ?: return
+        val need = commonRuntimePermissions().filter {
+            ctx.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (need.isEmpty()) {
+            toast("常用运行时权限已全部授予")
+            return
+        }
+        commonPermLauncher.launch(need.toTypedArray())
     }
 
     private fun buildFunc(ctx: Context, root: LinearLayout) {

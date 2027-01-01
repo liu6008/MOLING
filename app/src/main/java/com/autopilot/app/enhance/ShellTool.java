@@ -1,5 +1,6 @@
 package com.autopilot.app.enhance;
 
+import com.autopilot.app.core.ShellGuard;
 import com.autopilot.app.core.ShellResult;
 import com.autopilot.app.data.ToolResult;
 import com.autopilot.app.tools.ParamType;
@@ -16,7 +17,7 @@ public final class ShellTool extends BaseTool {
 
     public ShellTool() {
         super("sys.shell", "Shell 命令", "系统操作",
-                "执行任意 shell 命令（需 Shizuku 授权）。可显式指定 timeout（秒）；留空则按命令类型自动分级：轻量3/中量10/重量60 秒。返回内容附带本次实际耗时(ms)，便于下次估算 timeout",
+                "执行任意 shell 命令（需 Shizuku 授权）。危险命令默认拦截并写入本地审计日志；可显式指定 timeout（秒）；留空则按命令类型自动分级：轻量3/中量10/重量60 秒。返回内容附带本次实际耗时(ms)，便于下次估算 timeout",
                 Arrays.asList(
                         new ToolParam("cmd", "命令", ParamType.TEXTAREA, "如 settings put system screen_brightness 200", true, EMPTY, false),
                         new ToolParam("timeout", "超时(秒)", ParamType.NUMBER, "留空按类型分级：轻3/中10/重60", false, EMPTY, false)));
@@ -27,6 +28,10 @@ public final class ShellTool extends BaseTool {
         String cmd = ctx.substitute(opt(p, "cmd", ""));
         if (cmd.trim().isEmpty()) {
             return ToolResult.Companion.fail("cmd 为空（怎么办：在 cmd 参数填入要执行的 shell 命令）");
+        }
+        String blocked = ShellGuard.INSTANCE.check(ctx.getApp(), "sys.shell", cmd);
+        if (blocked != null) {
+            return ToolResult.Companion.fail(blocked);
         }
         String ts = opt(p, "timeout", "").trim();
         long timeoutSec;

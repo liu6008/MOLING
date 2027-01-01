@@ -59,7 +59,7 @@ object LegalTexts {
         ),
         Section(
             "二、开发者的网络请求",
-            "1. 更新检查：应用启动或你点击检查更新时，会静默请求官网 https://moapp390.surge.sh/update.json。该请求携带应用版本 User-Agent 和防缓存时间戳，不包含 API 密钥、对话、文件或长期记忆；托管平台可能按常规记录 IP 地址、请求时间、User-Agent 等访问日志。\n2. 应用不内置广告或第三方统计 SDK；除你配置的模型、搜索、TTS、OCR、MCP 等服务和你主动发起的网页访问外，应用不会自行向其他服务器上传数据。"
+            "1. 更新检查：应用启动或你点击检查更新时，会先请求 GitHub 上的更新清单 https://raw.githubusercontent.com/liu6008/MOLING/main/update.json，失败时回退到官网 https://moapp390.surge.sh/update.json。该请求携带应用版本 User-Agent 和防缓存时间戳，不包含 API 密钥、对话、文件或长期记忆；托管平台可能按常规记录 IP 地址、请求时间、User-Agent 等访问日志。下载安装包后会校验 SHA-256 与固定发布证书签名，签名不一致会删除文件并拒绝安装。\n2. 应用不内置广告或第三方统计 SDK；除你配置的模型、搜索、TTS、OCR、MCP 等服务和你主动发起的网页访问外，应用不会自行向其他服务器上传数据。"
         ),
         Section(
             "三、本地保存的数据",
